@@ -18,7 +18,8 @@ futures = "0.3.34"
 geo = "0.33.1"
 geojson = "1.0.0"
 hex = "0.4.3"
-hrdf-parser = "0.10.0"
+# hrdf-parser = "0.10.0"
+hrdf-parser = { path = "../hrdf-parser/" }
 kd-tree = "0.6.2"
 log = "0.4.34"
 # For -Zminimal-versions
