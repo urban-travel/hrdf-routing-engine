@@ -8,12 +8,14 @@ mod routing;
 mod service;
 mod utils;
 
-#[cfg(feature = "hectare")]
-pub use app::run_surface_per_ha;
 pub use app::{
     run_average, run_average_reverse, run_comparison, run_optimal, run_optimal_reverse, run_simple,
     run_simple_reverse, run_worst,
 };
+#[cfg(feature = "hectare")]
+pub use app::{run_surface_per_ha, run_surface_per_ha_reverse};
+#[cfg(feature = "hectare")]
+pub use cli::HectareRoutingArgs;
 pub use cli::{Cli, Mode};
 pub use debug::run_debug;
 pub use error::RResult;
@@ -23,7 +25,10 @@ pub use isochrone::{
     compute_isochrones_reverse, compute_optimal_isochrones_reverse,
 };
 #[cfg(feature = "hectare")]
-pub use isochrone::{IsochroneHectareArgs, externals::HectareData};
+pub use isochrone::{
+    IsochroneHectareArgs,
+    externals::{HectareData, HectareJobsRecord, load_hectare_jobs},
+};
 pub use journey::{JourneyArgs, ReverseJourneyArgs};
 pub use routing::{Route, plan_journey, plan_journey_reverse, plan_shortest_journey};
 pub use service::run_service;
@@ -33,7 +38,7 @@ mod tests {
     use std::{env, error::Error, fs::read_to_string, time::Instant};
 
     use crate::{
-        ExcludedPolygons, HectareData, LAKES_GEOJSON_URLS,
+        ExcludedPolygons, LAKES_GEOJSON_URLS,
         isochrone::unique_coordinates_from_routes,
         routing::{
             compute_routes_from_origin, find_origin_stops_within_time_limit,
@@ -676,8 +681,74 @@ mod tests {
 
     #[test(tokio::test)]
     #[cfg(feature = "hectare")]
+    #[ignore = "requires external HRDF data"]
+    async fn test_hectare_reverse_matches_reverse_optimal() {
+        use crate::{
+            HectareJobsRecord, HectareRoutingArgs, IsochroneDisplayMode, ReverseIsochroneArgs,
+            compute_optimal_isochrones_reverse, run_surface_per_ha_reverse,
+        };
+
+        let arrival_at = create_date_time(2026, 1, 12, 8, 0);
+        let hrdf = Hrdf::try_from_date(arrival_at.date(), false, None)
+            .await
+            .unwrap();
+        let polygons = ExcludedPolygons::try_new(&LAKES_GEOJSON_URLS, false, None)
+            .await
+            .unwrap();
+        let (latitude, longitude) = crate::isochrone::utils::lv95_to_wgs84(2600000.0, 1199700.0);
+        let record = HectareJobsRecord {
+            reli: 60001997,
+            latitude,
+            longitude,
+            jobs: 12,
+            area: None,
+        };
+        let routing = HectareRoutingArgs {
+            time_limit: 15,
+            max_num_explorable_connections: 2,
+            num_starting_points: 2,
+            verbose: false,
+        };
+        let delta_time = Duration::minutes(2);
+        let records = run_surface_per_ha_reverse(
+            &hrdf,
+            &polygons,
+            vec![record],
+            arrival_at,
+            &routing,
+            delta_time,
+            2,
+        );
+        let time_limit = Duration::minutes(15);
+        let expected = compute_optimal_isochrones_reverse(
+            &hrdf,
+            &polygons,
+            ReverseIsochroneArgs {
+                latitude,
+                longitude,
+                arrival_at,
+                time_limit,
+                interval: time_limit,
+                max_num_explorable_connections: 2,
+                num_starting_points: 2,
+                verbose: false,
+            },
+            delta_time,
+            IsochroneDisplayMode::Circles,
+            1,
+        )
+        .compute_max_area();
+        assert!(expected > 0.0);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].jobs, 12);
+        assert!((records[0].area.unwrap() - expected).abs() < 0.01);
+    }
+
+    #[test(tokio::test)]
+    #[cfg(feature = "hectare")]
     #[ignore = "requires downloading external hectare data"]
     async fn test_real_hectare_data_cache() {
+        use crate::HectareData;
         use std::env;
 
         let url = "https://dam-api.bfs.admin.ch/hub/api/dam/assets/32686751/master";

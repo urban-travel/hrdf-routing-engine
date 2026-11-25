@@ -308,11 +308,122 @@ pub struct HectareRecord {
     pub area: Option<f64>,
 }
 
+#[cfg(feature = "hectare")]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct HectareJobsRecord {
+    pub reli: u64,
+    pub longitude: f64,
+    pub latitude: f64,
+    pub jobs: u64,
+    pub area: Option<f64>,
+}
+
+#[cfg(feature = "hectare")]
+pub async fn load_hectare_jobs(
+    url_or_path: &str,
+    force_rebuild_cache: bool,
+    cache_prefix: Option<String>,
+) -> RResult<Vec<HectareJobsRecord>> {
+    use std::io::{Seek, Write};
+
+    let cache_dir = Path::new(cache_prefix.as_deref().unwrap_or("."));
+    let unique_filename = hex::encode(Sha256::digest(url_or_path.as_bytes()));
+    let cache_path = cache_dir.join(format!("hectare_jobs_{unique_filename}.cache"));
+    if !force_rebuild_cache
+        && let Ok(bytes) = fs::read(&cache_path)
+        && let Ok(records) = postcard::from_bytes(&bytes)
+    {
+        log::info!(
+            "Loading Hectare jobs from cache ({})...",
+            cache_path.display()
+        );
+        return Ok(records);
+    }
+
+    let file = if Url::parse(url_or_path).is_ok() {
+        log::info!("Downloading Hectare jobs from {url_or_path}...");
+        let mut response = reqwest::get(url_or_path).await?.error_for_status()?;
+        let mut file = tempfile::tempfile()?;
+        while let Some(chunk) = response.chunk().await? {
+            file.write_all(&chunk)?;
+        }
+        file.rewind()?;
+        file
+    } else {
+        File::open(url_or_path)?
+    };
+
+    log::info!("Parsing Hectare jobs from {url_or_path}...");
+    let records = parse_hectare_jobs(file)?;
+    let mut cache = tempfile::NamedTempFile::new_in(cache_dir)?;
+    cache.write_all(&postcard::to_stdvec(&records)?)?;
+    cache.persist(cache_path).map_err(|err| err.error)?;
+    Ok(records)
+}
+
+#[cfg(feature = "hectare")]
+fn parse_hectare_jobs(file: File) -> RResult<Vec<HectareJobsRecord>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "UPPERCASE")]
+    struct Row {
+        reli: u64,
+        e_koord: f64,
+        n_koord: f64,
+        b08empt: u64,
+    }
+
+    let mut reader = csv::ReaderBuilder::new().delimiter(b';').from_reader(file);
+    reader
+        .deserialize::<Row>()
+        .map(|row| {
+            let row = row?;
+            let (latitude, longitude) = lv95_to_wgs84(row.e_koord, row.n_koord);
+            Ok(HectareJobsRecord {
+                reli: row.reli,
+                longitude,
+                latitude,
+                jobs: row.b08empt,
+                area: None,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use geo::{LineString, Polygon};
     use std::fs;
+
+    #[cfg(feature = "hectare")]
+    #[tokio::test]
+    async fn test_hectare_jobs_cache() -> RResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobs.csv");
+        let header = "RELI;N_KOORD;E_KOORD;B08T;B08EMPT";
+        fs::write(&path, format!("{header}\n48631117;1111700;2486300;4;12\n"))?;
+        let cache_prefix = Some(dir.path().to_str().unwrap().to_owned());
+        let path = path.to_str().unwrap();
+        let records = load_hectare_jobs(path, false, cache_prefix.clone()).await?;
+        let (latitude, longitude) = lv95_to_wgs84(2486300.0, 1111700.0);
+        assert_eq!(
+            serde_json::to_value(&records)?,
+            serde_json::json!([{
+                "reli": 48631117, "latitude": latitude, "longitude": longitude, "jobs": 12, "area": null
+            }])
+        );
+
+        fs::write(path, format!("{header}\n48631117;1111700;2486300;4;4\n"))?;
+        assert_eq!(
+            load_hectare_jobs(path, false, cache_prefix.clone()).await?,
+            records
+        );
+        assert_eq!(
+            load_hectare_jobs(path, true, cache_prefix).await?[0].jobs,
+            4
+        );
+        Ok(())
+    }
 
     #[test]
     fn test_excluded_polygons_cache() {

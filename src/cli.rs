@@ -153,39 +153,43 @@ pub struct IsochroneHectareArgsBuilder {
     /// Departure date and time
     #[arg(short, long, default_value_t = String::from("2025-04-10 07:30:00"))]
     departure_at: String,
+    #[command(flatten)]
+    routing: HectareRoutingArgs,
+}
+
+#[cfg(feature = "hectare")]
+#[derive(Parser, Debug)]
+pub struct HectareRoutingArgs {
     /// Maximum time of the isochrone in minutes
-    #[arg(short, long, default_value_t = 60)]
-    time_limit: i64,
+    #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(i64).range(1..))]
+    pub time_limit: i64,
     /// Maximum number of connections
     #[arg(short, long, default_value_t = 10)]
-    max_num_explorable_connections: i32,
+    pub max_num_explorable_connections: i32,
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
-    num_starting_points: usize,
+    pub num_starting_points: usize,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
-    verbose: bool,
+    pub verbose: bool,
 }
 
 #[cfg(feature = "hectare")]
 impl IsochroneHectareArgsBuilder {
     pub fn finalize(self) -> RResult<IsochroneHectareArgs> {
-        let Self {
-            departure_at,
-            time_limit,
-            max_num_explorable_connections,
-            num_starting_points,
-            verbose,
-        } = self;
-
         Ok(IsochroneHectareArgs {
-            departure_at: NaiveDateTime::parse_from_str(&departure_at, "%Y-%m-%d %H:%M:%S")?,
-            time_limit: Duration::minutes(time_limit),
-            max_num_explorable_connections,
-            num_starting_points,
-            verbose,
+            departure_at: parse_hectare_time(&self.departure_at)?,
+            time_limit: Duration::minutes(self.routing.time_limit),
+            max_num_explorable_connections: self.routing.max_num_explorable_connections,
+            num_starting_points: self.routing.num_starting_points,
+            verbose: self.routing.verbose,
         })
     }
+}
+
+#[cfg(feature = "hectare")]
+fn parse_hectare_time(value: &str) -> Result<NaiveDateTime, chrono::ParseError> {
+    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
 }
 
 #[derive(Parser, Debug, Clone)]
@@ -355,6 +359,25 @@ pub enum Mode {
         delta_time: i64,
         /// The URL from where to download the necessary data for the Hectare computations
         #[arg(short, long, default_value_t = String::from("https://dam-api.bfs.admin.ch/hub/api/dam/assets/32686751/master"))]
+        url: String,
+    },
+    /// Reverse optimal isochrone per hectare (largest surface)
+    #[cfg(feature = "hectare")]
+    HectareReverse {
+        /// Arrival date and time
+        #[arg(short, long, default_value = "2025-04-10 07:30:00", value_parser = parse_hectare_time)]
+        arrival_at: NaiveDateTime,
+        #[command(flatten)]
+        routing: HectareRoutingArgs,
+        /// The +/- duration on which to compute the optimal (in minutes)
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..))]
+        delta_time: i64,
+        /// The URL or path to the CSV containing the number of jobs per hectare
+        #[arg(
+            short,
+            long,
+            default_value = "https://data.geo.admin.ch/ch.bfs.betriebszaehlungen/betriebszaehlungen_2024/betriebszaehlungen_2024_ha_2056.csv"
+        )]
         url: String,
     },
 }

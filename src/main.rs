@@ -14,7 +14,9 @@ use hrdf_routing_engine::{
     run_simple, run_simple_reverse, run_worst,
 };
 #[cfg(feature = "hectare")]
-use hrdf_routing_engine::{HectareData, run_surface_per_ha};
+use hrdf_routing_engine::{
+    HectareData, load_hectare_jobs, run_surface_per_ha, run_surface_per_ha_reverse,
+};
 use log::LevelFilter;
 
 #[tokio::main]
@@ -306,6 +308,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
             );
             let mut f = File::create(&fname).expect("Unable to create file");
             f.write_all(data.as_bytes()).expect("Unable to write data");
+        }
+        #[cfg(feature = "hectare")]
+        Mode::HectareReverse {
+            arrival_at,
+            routing,
+            delta_time,
+            url,
+        } => {
+            let records =
+                load_hectare_jobs(&url, cli.force_rebuild, cli.cache_prefix.clone()).await?;
+            let hrdf =
+                Hrdf::try_from_date(arrival_at.date(), cli.force_rebuild, cli.cache_prefix).await?;
+            let surfaces = run_surface_per_ha_reverse(
+                &hrdf,
+                &excluded_polygons,
+                records,
+                arrival_at,
+                &routing,
+                Duration::minutes(delta_time),
+                cli.num_threads,
+            );
+            let time_limit = Duration::minutes(routing.time_limit);
+            let fname = format!("hectare_reverse_{arrival_at}_{time_limit}.json");
+            let file = tempfile::NamedTempFile::new_in(".")?;
+            let mut writer = std::io::BufWriter::new(file.as_file());
+            serde_json::to_writer_pretty(&mut writer, &surfaces)?;
+            writer.flush()?;
+            drop(writer);
+            file.persist(fname)?;
         }
     }
 

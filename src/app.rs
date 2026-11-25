@@ -11,7 +11,8 @@ use isochrone::compute_optimal_isochrones;
 #[cfg(feature = "hectare")]
 use crate::{
     IsochroneHectareArgs,
-    isochrone::externals::{HectareData, HectareRecord},
+    cli::HectareRoutingArgs,
+    isochrone::externals::{HectareData, HectareJobsRecord, HectareRecord},
 };
 
 use self::isochrone::compute_average_isochrones;
@@ -194,6 +195,56 @@ pub fn run_surface_per_ha(
         .collect();
 
     Ok(id_pos_surf)
+}
+
+#[cfg(feature = "hectare")]
+pub fn run_surface_per_ha_reverse(
+    hrdf: &Hrdf,
+    excluded_polygons: &MultiPolygon,
+    records: Vec<HectareJobsRecord>,
+    arrival_at: chrono::NaiveDateTime,
+    routing: &HectareRoutingArgs,
+    delta_time: Duration,
+    num_threads: usize,
+) -> Vec<HectareJobsRecord> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let time_limit = Duration::minutes(routing.time_limit);
+    let total = records.len();
+    let completed = AtomicUsize::new(0);
+    records
+        .into_par()
+        .num_threads(num_threads)
+        .map(|mut record| {
+            let isochrone_args = ReverseIsochroneArgs {
+                latitude: record.latitude,
+                longitude: record.longitude,
+                arrival_at,
+                time_limit,
+                interval: time_limit,
+                max_num_explorable_connections: routing.max_num_explorable_connections,
+                num_starting_points: routing.num_starting_points,
+                verbose: false,
+            };
+            let opt_iso = compute_optimal_isochrones_reverse(
+                hrdf,
+                excluded_polygons,
+                isochrone_args,
+                delta_time,
+                IsochroneDisplayMode::Circles,
+                crate::utils::inner_threads(num_threads, true),
+            );
+            record.area = Some(opt_iso.compute_max_area());
+            if routing.verbose {
+                let count = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                log::info!(
+                    "Isochrone done for {} ({count} / {total} done)",
+                    record.reli
+                );
+            }
+            record
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
