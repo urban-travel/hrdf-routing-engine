@@ -166,9 +166,6 @@ pub struct RoutingAlgorithmArgs {
     mode: RoutingAlgorithmMode,
     arrival_stop_id: Option<i32>,
     time_limit: Option<NaiveDateTime>,
-    /// Whether an HRDF footpath may be the first or the last leg of a journey. Footpaths between
-    /// two vehicles are always allowed.
-    end_footpaths: bool,
 }
 
 impl RoutingAlgorithmArgs {
@@ -181,15 +178,7 @@ impl RoutingAlgorithmArgs {
             mode,
             arrival_stop_id,
             time_limit,
-            end_footpaths: true,
         }
-    }
-
-    /// Sets whether an HRDF footpath may be the first or the last leg of a journey (the default).
-    /// Only supported by the reachable-stops modes.
-    pub fn with_end_footpaths(mut self, end_footpaths: bool) -> Self {
-        self.end_footpaths = end_footpaths;
-        self
     }
 
     pub fn solve_from_departure_stop_to_arrival_stop(arrival_stop_id: i32) -> Self {
@@ -230,10 +219,6 @@ impl RoutingAlgorithmArgs {
     /// Do not call this function if you are not sure that time_limit is not None.
     pub fn time_limit(&self) -> NaiveDateTime {
         self.time_limit.unwrap()
-    }
-
-    pub fn end_footpaths(&self) -> bool {
-        self.end_footpaths
     }
 }
 

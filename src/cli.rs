@@ -33,6 +33,10 @@ pub struct IsochroneArgsBuilder {
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
     num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
     verbose: bool,
@@ -53,6 +57,7 @@ impl IsochroneArgsBuilder {
             interval,
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk,
             verbose,
         } = self;
 
@@ -64,6 +69,7 @@ impl IsochroneArgsBuilder {
             interval: Duration::minutes(interval),
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk: Duration::minutes(max_start_walk),
             verbose,
         })
     }
@@ -169,6 +175,10 @@ pub struct HectareRoutingArgs {
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
     pub num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    pub max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
     pub verbose: bool,
@@ -182,6 +192,7 @@ impl IsochroneHectareArgsBuilder {
             time_limit: Duration::minutes(self.routing.time_limit),
             max_num_explorable_connections: self.routing.max_num_explorable_connections,
             num_starting_points: self.routing.num_starting_points,
+            max_start_walk: Duration::minutes(self.routing.max_start_walk),
             verbose: self.routing.verbose,
         })
     }
@@ -215,6 +226,10 @@ pub struct ReverseIsochroneArgsBuilder {
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
     num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
     verbose: bool,
@@ -230,6 +245,7 @@ impl ReverseIsochroneArgsBuilder {
             interval,
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk,
             verbose,
         } = self;
 
@@ -241,6 +257,7 @@ impl ReverseIsochroneArgsBuilder {
             interval: Duration::minutes(interval),
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk: Duration::minutes(max_start_walk),
             verbose,
         })
     }
@@ -415,11 +432,6 @@ pub struct WalkNetworkArgs {
     #[cfg(feature = "walk-network")]
     #[arg(long, value_name = "METERS", default_value_t = crate::DEFAULT_MAX_OFFROAD_DISTANCE_M, requires = "walk_network")]
     pub max_offroad_distance: f64,
-    /// With --walk-network, every stop within this walk in minutes is a starting point, in addition
-    /// to the --num-starting-points closest ones
-    #[cfg(feature = "walk-network")]
-    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES, requires = "walk_network")]
-    pub max_start_walk: i64,
     /// With --walk-network, the network also covers the stops abroad that public transport reaches
     /// within this time in minutes (beyond, isochrones walk in straight lines). 0 keeps the given
     /// extract only

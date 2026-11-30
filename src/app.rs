@@ -142,6 +142,7 @@ pub fn run_surface_per_ha(
                     time_limit,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 } = isochrone_args;
                 let isochrone_args = IsochroneArgs {
@@ -152,6 +153,7 @@ pub fn run_surface_per_ha(
                     interval: time_limit,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose: !verbose,
                 };
                 let opt_iso = compute_optimal_isochrones(
@@ -232,6 +234,7 @@ pub fn run_surface_per_ha_reverse(
                 interval: time_limit,
                 max_num_explorable_connections: routing.max_num_explorable_connections,
                 num_starting_points: routing.num_starting_points,
+                max_start_walk: Duration::minutes(routing.max_start_walk),
                 verbose: false,
             };
             let opt_iso = compute_optimal_isochrones_reverse(

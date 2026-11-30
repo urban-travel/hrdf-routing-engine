@@ -6,7 +6,8 @@ use hrdf_parser::{Coordinates, Hrdf};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    IsochroneArgs, IsochroneDisplayMode, ReverseIsochroneArgs, WalkModel,
+    DEFAULT_MAX_START_WALK_MINUTES, IsochroneArgs, IsochroneDisplayMode, ReverseIsochroneArgs,
+    WalkModel,
     isochrone::{
         IsochroneMap, compute_average_isochrones, compute_isochrones, compute_isochrones_reverse,
         compute_optimal_isochrones, unique_coordinates_from_routes,
@@ -174,6 +175,7 @@ fn forward_args((latitude, longitude): (f64, f64)) -> IsochroneArgs {
         interval: Duration::minutes(10),
         max_num_explorable_connections: 10,
         num_starting_points: 5,
+        max_start_walk: Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES),
         verbose: false,
     }
 }
@@ -187,6 +189,7 @@ fn reverse_args((latitude, longitude): (f64, f64)) -> ReverseIsochroneArgs {
         interval: Duration::minutes(10),
         max_num_explorable_connections: 10,
         num_starting_points: 5,
+        max_start_walk: Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES),
         verbose: false,
     }
 }
@@ -200,6 +203,7 @@ fn forward_points(hrdf: &Hrdf, args: &IsochroneArgs) -> Vec<(Coordinates, i64)> 
         args.departure_at,
         args.time_limit,
         args.num_starting_points,
+        args.max_start_walk,
         0,
         args.max_num_explorable_connections,
         false,
@@ -216,6 +220,7 @@ fn reverse_points(hrdf: &Hrdf, args: &ReverseIsochroneArgs) -> Vec<(Coordinates,
         args.arrival_at,
         args.time_limit,
         args.num_starting_points,
+        args.max_start_walk,
         0,
         args.max_num_explorable_connections,
         false,

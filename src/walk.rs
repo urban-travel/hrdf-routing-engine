@@ -12,7 +12,10 @@ use crate::isochrone::{
 };
 
 #[cfg(feature = "walk-network")]
-pub use network::{DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, NetworkWalk};
+pub use network::{DEFAULT_MAX_OFFROAD_DISTANCE_M, NetworkWalk};
+
+/// Default walk in minutes within which every stop is used as a starting point.
+pub const DEFAULT_MAX_START_WALK_MINUTES: i64 = 5;
 
 /// How walking before the first vehicle and after the last one is modeled. Walking between two
 /// vehicles is never modeled here: it only comes from the HRDF footpaths used by the routing
@@ -38,11 +41,8 @@ impl WalkModel {
     }
 
     /// Stops from which the public transport search starts (or, in reverse, at which it ends),
-    /// with their walk duration.
-    ///
-    /// In a straight line, these are the `num_starting_points` closest stops. Along the network,
-    /// real walk times put many stops at similar distances, so every stop within a short walk is
-    /// used, and at least the `num_starting_points` closest ones.
+    /// with their walk duration: every stop within `max_start_walk`, and at least the
+    /// `num_starting_points` closest ones.
     pub(crate) fn starting_stops<'a>(
         &self,
         data_storage: &'a DataStorage,
@@ -50,20 +50,14 @@ impl WalkModel {
         longitude: f64,
         time_limit: Duration,
         num_starting_points: usize,
+        max_start_walk: Duration,
     ) -> Vec<(&'a Stop, Duration)> {
-        let stops = self.access_stops(data_storage, latitude, longitude, time_limit);
-        match self {
-            WalkModel::StraightLine => stops.into_iter().take(num_starting_points).collect(),
-            #[cfg(feature = "walk-network")]
-            WalkModel::Network(network) => stops
-                .into_iter()
-                .enumerate()
-                .filter(|(i, (_, walk))| {
-                    *i < num_starting_points || *walk <= network.max_start_walk()
-                })
-                .map(|(_, stop)| stop)
-                .collect(),
-        }
+        self.access_stops(data_storage, latitude, longitude, time_limit)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, (_, walk))| *i < num_starting_points || *walk <= max_start_walk)
+            .map(|(_, stop)| stop)
+            .collect()
     }
 
     /// Stops that can be walked to from (or from which one can walk to) the given point within
@@ -136,17 +130,6 @@ impl WalkModel {
                     network: network.network(),
                 }),
             },
-        }
-    }
-
-    /// Whether an HRDF footpath may be the first or the last leg of a public transport journey.
-    /// Footpaths between two vehicles are always used.
-    pub(crate) fn uses_end_footpaths(&self) -> bool {
-        match self {
-            WalkModel::StraightLine => true,
-            // The walk at the ends comes from the network.
-            #[cfg(feature = "walk-network")]
-            WalkModel::Network(_) => false,
         }
     }
 
@@ -291,9 +274,6 @@ mod network {
     /// Default distance in meters a cell of the contour grid may be from the walking network.
     pub const DEFAULT_MAX_OFFROAD_DISTANCE_M: f64 = 100.0;
 
-    /// Default walk in minutes within which every stop is used as a starting point.
-    pub const DEFAULT_MAX_START_WALK_MINUTES: i64 = 5;
-
     /// Points farther than this (in meters) from the walking network are not snapped to it.
     const MAX_SNAP_DISTANCE_M: f64 = 300.0;
 
@@ -305,7 +285,6 @@ mod network {
     pub struct NetworkWalk {
         network: Arc<WalkNetwork>,
         max_offroad_distance_m: f64,
-        max_start_walk: Duration,
     }
 
     /// Walking cost on the network (decimeters at normal walking speed) of a duration.
@@ -324,25 +303,15 @@ mod network {
 
     impl NetworkWalk {
         /// `max_offroad_distance_m`: how far an isochrone reaches beyond the network.
-        /// `max_start_walk`: every stop within this walk is a starting point.
-        pub fn new(
-            network: Arc<WalkNetwork>,
-            max_offroad_distance_m: f64,
-            max_start_walk: Duration,
-        ) -> Self {
+        pub fn new(network: Arc<WalkNetwork>, max_offroad_distance_m: f64) -> Self {
             Self {
                 network,
                 max_offroad_distance_m,
-                max_start_walk,
             }
         }
 
         pub fn max_offroad_distance_m(&self) -> f64 {
             self.max_offroad_distance_m
-        }
-
-        pub fn max_start_walk(&self) -> Duration {
-            self.max_start_walk
         }
 
         pub(crate) fn network(&self) -> Arc<WalkNetwork> {
@@ -469,7 +438,6 @@ mod tests {
         let walk = WalkModel::Network(NetworkWalk::new(
             Arc::new(network),
             DEFAULT_MAX_OFFROAD_DISTANCE_M,
-            Duration::minutes(5),
         ));
 
         let time_limit = Duration::minutes(30);

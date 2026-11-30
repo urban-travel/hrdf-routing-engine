@@ -199,7 +199,8 @@ pub fn find_reachable_stops_within_time_limit(
 }
 
 /// Given a starting point (long/lat) find the Routes given a time limit.
-/// We first find num_starting_points stops that are reachable by foot
+/// We first find the stops reachable on foot: every stop within max_start_walk, and at least the
+/// num_starting_points closest ones
 #[allow(clippy::too_many_arguments)]
 pub fn compute_routes_from_origin(
     hrdf: &Hrdf,
@@ -209,19 +210,20 @@ pub fn compute_routes_from_origin(
     departure_at: NaiveDateTime,
     time_limit: Duration,
     num_starting_points: usize,
+    max_start_walk: Duration,
     num_threads: usize,
     max_num_explorable_connections: i32,
     verbose: bool,
 ) -> Vec<Route> {
-    // Create a list of stops close enough to be of interest
-    // We limit ourselves to the 10 closest. It may not be the best choice but otherwise the
-    // computation becomes very slow due to the combinatory nature of the problem
+    // Each starting stop is a separate search, so only the closest stops are used: searching from
+    // every stop reachable on foot would be very slow
     let departure_stops = walk.starting_stops(
         hrdf.data_storage(),
         origin_point_latitude,
         origin_point_longitude,
         time_limit,
         num_starting_points,
+        max_start_walk,
     );
 
     let departure_cache = DepartureCache::default();
@@ -249,8 +251,7 @@ pub fn compute_routes_from_origin(
                 verbose,
                 RoutingAlgorithmArgs::solve_from_departure_stop_to_reachable_arrival_stops(
                     adjusted_departure_at.checked_add_signed(adjusted_time_limit).unwrap(),
-                )
-                .with_end_footpaths(walk.uses_end_footpaths()),
+                ),
                 &departure_cache,
             ).into_values().collect();
 
@@ -316,6 +317,7 @@ pub fn compute_routes_to_destination(
     arrival_at: NaiveDateTime,
     time_limit: Duration,
     num_starting_points: usize,
+    max_start_walk: Duration,
     num_threads: usize,
     max_num_explorable_connections: i32,
     verbose: bool,
@@ -326,6 +328,7 @@ pub fn compute_routes_to_destination(
         destination_longitude,
         time_limit,
         num_starting_points,
+        max_start_walk,
     );
 
     let mut routes = arrival_stops
@@ -355,8 +358,7 @@ pub fn compute_routes_to_destination(
                     adjusted_arrival_at
                         .checked_sub_signed(adjusted_time_limit)
                         .unwrap(),
-                )
-                .with_end_footpaths(walk.uses_end_footpaths()),
+                ),
             )
             .into_values()
             .collect::<Vec<_>>()
@@ -384,95 +386,4 @@ pub fn compute_routes_to_destination(
     );
     routes.push(route);
     routes
-}
-
-#[cfg(test)]
-mod end_footpath_tests {
-    use chrono::Duration;
-    use hrdf_parser::Hrdf;
-
-    use super::{Route, RoutingAlgorithmArgs, compute_routing, compute_routing_reverse};
-    use crate::utils::create_date_time;
-
-    /// Number of routes whose first or last leg is a footpath.
-    fn count_footpath_ends(routes: &[Route]) -> (usize, usize) {
-        let starts = routes
-            .iter()
-            .filter(|r| r.sections().first().is_some_and(|s| s.is_walking_trip()))
-            .count();
-        let ends = routes
-            .iter()
-            .filter(|r| r.sections().last().is_some_and(|s| s.is_walking_trip()))
-            .count();
-        (starts, ends)
-    }
-
-    #[test_log::test(tokio::test)]
-    #[ignore = "requires downloading external HRDF data"]
-    async fn footpaths_are_only_used_between_vehicles_when_end_footpaths_are_disabled() {
-        let hrdf = Hrdf::try_from_year(2025, false, None).await.unwrap();
-        let data_storage = hrdf.data_storage();
-        let at = create_date_time(2025, 6, 17, 8, 0);
-        let limit = Duration::minutes(45);
-
-        // Bern and Zürich HB both have HRDF footpaths to nearby stops.
-        for stop_id in [8507000, 8503000] {
-            let forward = |end_footpaths| -> Vec<Route> {
-                compute_routing(
-                    data_storage,
-                    stop_id,
-                    at,
-                    10,
-                    false,
-                    RoutingAlgorithmArgs::solve_from_departure_stop_to_reachable_arrival_stops(
-                        at + limit,
-                    )
-                    .with_end_footpaths(end_footpaths),
-                )
-                .into_values()
-                .collect()
-            };
-            let reverse = |end_footpaths| -> Vec<Route> {
-                compute_routing_reverse(
-                    data_storage,
-                    stop_id,
-                    at,
-                    10,
-                    false,
-                    RoutingAlgorithmArgs::solve_from_arrival_stop_to_reachable_departure_stops(
-                        at - limit,
-                    )
-                    .with_end_footpaths(end_footpaths),
-                )
-                .into_values()
-                .collect()
-            };
-
-            // With footpaths allowed at the ends (the default), some journeys use them: forward
-            // ones start or end with a footpath, reverse ones too.
-            let (starts, ends) = count_footpath_ends(&forward(true));
-            assert!(starts > 0 && ends > 0, "{stop_id} forward: {starts} {ends}");
-            let (starts, ends) = count_footpath_ends(&reverse(true));
-            assert!(starts > 0 && ends > 0, "{stop_id} reverse: {starts} {ends}");
-
-            // Without, no journey starts or ends with a footpath, but footpaths between two
-            // vehicles are still used.
-            for (direction, routes) in [("forward", forward(false)), ("reverse", reverse(false))] {
-                assert!(!routes.is_empty(), "{stop_id} {direction}: no routes");
-                assert_eq!(
-                    count_footpath_ends(&routes),
-                    (0, 0),
-                    "{stop_id} {direction}: footpath at a journey end"
-                );
-                let transfers_on_foot = routes
-                    .iter()
-                    .filter(|r| r.sections().iter().any(|s| s.is_walking_trip()))
-                    .count();
-                assert!(
-                    transfers_on_foot > 0,
-                    "{stop_id} {direction}: no footpath between vehicles"
-                );
-            }
-        }
-    }
 }

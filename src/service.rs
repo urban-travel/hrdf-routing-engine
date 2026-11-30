@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::{
-    IsochroneArgs, ReverseIsochroneArgs, WalkModel,
+    DEFAULT_MAX_START_WALK_MINUTES, IsochroneArgs, ReverseIsochroneArgs, WalkModel,
     isochrone::{self, IsochroneDisplayMode, IsochroneMap},
 };
 
@@ -110,6 +110,7 @@ async fn compute_isochrones(
 
     let max_num_explorable_connections = 10;
     let num_starting_points = 5;
+    let max_start_walk = Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES);
     let start_date = timetable_start_date(hrdf.data_storage().timetable_metadata()).unwrap();
     let end_date = timetable_end_date(hrdf.data_storage().timetable_metadata()).unwrap();
 
@@ -140,6 +141,7 @@ async fn compute_isochrones(
         interval: Duration::minutes(params.isochrone_interval.into()),
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose: false,
     };
     let result = if params.find_optimal {
@@ -194,6 +196,7 @@ async fn compute_reverse_isochrones(
 ) -> Result<Json<IsochroneMap>, StatusCode> {
     let max_num_explorable_connections = 10;
     let num_starting_points = 5;
+    let max_start_walk = Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES);
     let start_date = timetable_start_date(hrdf.data_storage().timetable_metadata()).unwrap();
     let end_date = timetable_end_date(hrdf.data_storage().timetable_metadata()).unwrap();
 
@@ -222,6 +225,7 @@ async fn compute_reverse_isochrones(
         interval: Duration::minutes(params.isochrone_interval.into()),
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose: false,
     };
 

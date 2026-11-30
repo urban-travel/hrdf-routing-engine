@@ -43,6 +43,8 @@ pub struct IsochroneHectareArgs {
     pub max_num_explorable_connections: i32,
     /// Number of starting points
     pub num_starting_points: usize,
+    /// Every stop within this walk is a starting point, in addition to the closest ones
+    pub max_start_walk: Duration,
     /// Verbose on or off
     pub verbose: bool,
 }
@@ -56,6 +58,7 @@ pub struct IsochroneArgs {
     pub interval: Duration,
     pub max_num_explorable_connections: i32,
     pub num_starting_points: usize,
+    pub max_start_walk: Duration,
     pub verbose: bool,
 }
 
@@ -78,6 +81,7 @@ pub struct ReverseIsochroneArgs {
     pub interval: Duration,
     pub max_num_explorable_connections: i32,
     pub num_starting_points: usize,
+    pub max_start_walk: Duration,
     pub verbose: bool,
 }
 
@@ -110,6 +114,7 @@ pub fn compute_optimal_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -145,6 +150,7 @@ pub fn compute_optimal_isochrones(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -188,6 +194,7 @@ pub fn compute_worst_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -223,6 +230,7 @@ pub fn compute_worst_isochrones(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -266,6 +274,7 @@ pub fn compute_average_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -303,6 +312,7 @@ pub fn compute_average_isochrones(
                 *dep,
                 time_limit,
                 num_starting_points,
+                max_start_walk,
                 inner_threads(num_threads, true),
                 max_num_explorable_connections,
                 verbose,
@@ -411,6 +421,7 @@ pub fn compute_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
     let display_mode = walk.display_mode(display_mode);
@@ -438,6 +449,7 @@ pub fn compute_isochrones(
         departure_at,
         time_limit,
         num_starting_points,
+        max_start_walk,
         num_threads,
         max_num_explorable_connections,
         verbose,
@@ -546,6 +558,7 @@ pub fn compute_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
     let display_mode = walk.display_mode(display_mode);
@@ -572,6 +585,7 @@ pub fn compute_isochrones_reverse(
         arrival_at,
         time_limit,
         num_starting_points,
+        max_start_walk,
         num_threads,
         max_num_explorable_connections,
         verbose,
@@ -675,6 +689,7 @@ pub fn compute_optimal_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -702,6 +717,7 @@ pub fn compute_optimal_isochrones_reverse(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -743,6 +759,7 @@ pub fn compute_average_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -770,6 +787,7 @@ pub fn compute_average_isochrones_reverse(
                 *arr,
                 time_limit,
                 num_starting_points,
+                max_start_walk,
                 inner_threads(num_threads, true),
                 max_num_explorable_connections,
                 verbose,
@@ -1302,6 +1320,7 @@ mod polygon_tests {
             departure_at,
             Duration::minutes(60),
             10,
+            Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
             8,
             10,
             false,

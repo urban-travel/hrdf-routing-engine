@@ -39,9 +39,9 @@ pub use isochrone::{
 pub use journey::{JourneyArgs, ReverseJourneyArgs};
 pub use routing::{Route, plan_journey, plan_journey_reverse, plan_shortest_journey};
 pub use service::run_service;
-pub use walk::WalkModel;
 #[cfg(feature = "walk-network")]
-pub use walk::{DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, NetworkWalk};
+pub use walk::{DEFAULT_MAX_OFFROAD_DISTANCE_M, NetworkWalk};
+pub use walk::{DEFAULT_MAX_START_WALK_MINUTES, WalkModel};
 #[cfg(feature = "walk-network")]
 pub use walk_network::{DEFAULT_WALK_NETWORK_REACH_MINUTES, SWITZERLAND_PBF_URL, WalkNetwork};
 
@@ -504,6 +504,8 @@ mod tests {
                 departure_at,
                 Duration::minutes(time_limit),
                 1,
+                // From the stop itself only.
+                Duration::zero(),
                 1,
                 max_num_explorable_connections,
                 false,
@@ -658,6 +660,7 @@ mod tests {
                 departure_at,
                 Duration::minutes(60),
                 5,
+                Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
                 1,
                 10,
                 false,
@@ -721,6 +724,7 @@ mod tests {
             time_limit: 15,
             max_num_explorable_connections: 2,
             num_starting_points: 2,
+            max_start_walk: crate::DEFAULT_MAX_START_WALK_MINUTES,
             verbose: false,
         };
         let delta_time = Duration::minutes(2);
@@ -747,6 +751,7 @@ mod tests {
                 interval: time_limit,
                 max_num_explorable_connections: 2,
                 num_starting_points: 2,
+                max_start_walk: Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
                 verbose: false,
             },
             delta_time,

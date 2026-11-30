@@ -48,7 +48,6 @@ async fn walk_model(
     Ok(WalkModel::Network(NetworkWalk::new(
         Arc::new(network),
         args.max_offroad_distance,
-        Duration::minutes(args.max_start_walk),
     )))
 }
 

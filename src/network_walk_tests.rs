@@ -39,7 +39,6 @@ async fn network_walk() -> WalkModel {
     WalkModel::Network(NetworkWalk::new(
         network().await,
         DEFAULT_MAX_OFFROAD_DISTANCE_M,
-        Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES),
     ))
 }
 
@@ -60,6 +59,7 @@ fn bern_args(time_limit: Duration) -> IsochroneArgs {
         interval: Duration::minutes(10),
         max_num_explorable_connections: 10,
         num_starting_points: 5,
+        max_start_walk: Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES),
         verbose: false,
     }
 }
@@ -124,7 +124,7 @@ async fn network_access_walks_are_never_shorter_than_straight_line_walks() {
 
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
-async fn network_routes_neither_start_nor_end_with_a_footpath() {
+async fn network_routes_may_start_and_end_with_a_footpath() {
     let hrdf = hrdf().await;
     let walk = network_walk().await;
     let args = bern_args(Duration::minutes(45));
@@ -137,6 +137,7 @@ async fn network_routes_neither_start_nor_end_with_a_footpath() {
         args.departure_at,
         args.time_limit,
         args.num_starting_points,
+        args.max_start_walk,
         0,
         args.max_num_explorable_connections,
         false,
@@ -146,11 +147,20 @@ async fn network_routes_neither_start_nor_end_with_a_footpath() {
         .iter()
         .filter(|r| r.sections().iter().any(|s| !s.is_walking_trip()))
         .collect();
-    assert!(!journeys.is_empty());
-    for route in journeys {
-        assert!(!route.sections().first().unwrap().is_walking_trip());
-        assert!(!route.sections().last().unwrap().is_walking_trip());
-    }
+    let starts = journeys
+        .iter()
+        .filter(|r| r.sections().first().unwrap().is_walking_trip())
+        .count();
+    let ends = journeys
+        .iter()
+        .filter(|r| r.sections().last().unwrap().is_walking_trip())
+        .count();
+    log::info!(
+        "{} journeys: {starts} start and {ends} end with a footpath",
+        journeys.len()
+    );
+    assert!(starts > 0, "no journey starts with a footpath");
+    assert!(ends > 0, "no journey ends with a footpath");
 }
 
 #[test_log::test(tokio::test)]
@@ -210,42 +220,39 @@ async fn network_isochrones_are_not_larger_than_straight_line_ones() {
 
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
-async fn every_stop_within_a_short_walk_is_a_starting_stop_along_the_network() {
+async fn every_stop_within_a_short_walk_is_a_starting_stop_in_both_walk_models() {
     let hrdf = hrdf().await;
-    let walk = network_walk().await;
     let num_starting_points = 5;
-
-    // Bern station (8507000) is 100 m from the origin, but along the network five bus and tram
-    // stops are closer to walk to.
-    let stops = walk.starting_stops(
-        hrdf.data_storage(),
-        BERN.0,
-        BERN.1,
-        Duration::minutes(30),
-        num_starting_points,
-    );
-    let ids: Vec<i32> = stops.iter().map(|(stop, _)| stop.id()).collect();
-    log::info!("{} starting stops: {ids:?}", ids.len());
-    assert!(
-        ids.contains(&8507000),
-        "Bern station is not a starting stop"
-    );
-    assert!(ids.len() > num_starting_points);
     let max_start_walk = Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES);
-    assert!(
-        stops
-            .iter()
-            .skip(num_starting_points)
-            .all(|(_, walk)| *walk <= max_start_walk)
-    );
 
-    // In a straight line, exactly the closest ones are used, as before.
-    let straight = WalkModel::StraightLine.starting_stops(
-        hrdf.data_storage(),
-        BERN.0,
-        BERN.1,
-        Duration::minutes(30),
-        num_starting_points,
-    );
-    assert_eq!(straight.len(), num_starting_points);
+    for walk in [network_walk().await, WalkModel::StraightLine] {
+        let stops = walk.starting_stops(
+            hrdf.data_storage(),
+            BERN.0,
+            BERN.1,
+            Duration::minutes(30),
+            num_starting_points,
+            max_start_walk,
+        );
+        let model = if walk.is_network() {
+            "network"
+        } else {
+            "straight line"
+        };
+        let ids: Vec<i32> = stops.iter().map(|(stop, _)| stop.id()).collect();
+        log::info!("{model}: {} starting stops: {ids:?}", ids.len());
+        // Bern station (8507000) is 100 m from the origin. Along the network, five bus and tram
+        // stops are closer to walk to, but it is within the short walk.
+        assert!(
+            ids.contains(&8507000),
+            "{model}: Bern station is not a starting stop"
+        );
+        assert!(ids.len() >= num_starting_points);
+        assert!(
+            stops
+                .iter()
+                .skip(num_starting_points)
+                .all(|(_, walk)| *walk <= max_start_walk)
+        );
+    }
 }
