@@ -307,14 +307,11 @@ impl RouteSection {
         // (index 0 has no arrival time). Matters for journeys that loop back
         // through the same stop.
         let route = journey.route();
-        let Some(index) = route
+        let index = route
             .iter()
             .skip(1)
             .position(|entry| entry.stop_id() == arrival_stop_id)
-            .map(|i| i + 1)
-        else {
-            return None;
-        };
+            .map(|i| i + 1)?;
         let before_stop: Vec<_> = route[..index].iter().collect();
 
         let mut visited_stops = FxHashSet::default();

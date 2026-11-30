@@ -27,6 +27,8 @@ orx-parallel = "4.0.0"
 osmpbf = { version = "0.3", optional = true }
 postcard = { version = "1.1.3", features = ["use-std"] }
 pretty_assertions = "1.4.1"
+# For -Zminimal-versions
+protobuf-parse = { version = "3.7.2", optional = true }
 reqwest = "0.13.5"
 rustc-hash = "2.1.3"
 serde = { version = "1.0", features = ["derive"] }
@@ -58,7 +60,7 @@ test-log = { version = "0.2.21", features = ["trace"] }
 default = ["hectare", "svg"]
 hectare = ["dep:csv", "dep:zip", "dep:tempfile"]
 svg = ["dep:svg"]
-walk-network = ["dep:osmpbf", "kd-tree/serde"]
+walk-network = ["dep:osmpbf", "dep:protobuf-parse", "kd-tree/serde"]
 
 [profile.dev]
 opt-level = 3

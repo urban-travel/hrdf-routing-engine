@@ -1,4 +1,6 @@
+#[cfg(feature = "hectare")]
 use orx_parallel::*;
+#[cfg(feature = "hectare")]
 use std::time::Instant;
 
 use crate::isochrone::{self, IsochroneDisplayMode, compute_isochrones};

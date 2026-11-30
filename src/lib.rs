@@ -295,14 +295,11 @@ mod tests {
         let failed_comparison = ref_trips
             .into_iter()
             .zip(hrdf_trips)
-            .filter_map(|(rt, ht)| {
-                if let Some(ht) = ht
-                    && !rt.approx_equal(&ht, 0.1)
-                {
-                    Some((Some(rt), Some(ht)))
-                } else {
-                    None
-                }
+            .filter_map(|(rt, ht)| match ht {
+                // OJP found a route but the engine did not
+                None => Some((Some(rt), None)),
+                Some(ht) if !rt.approx_equal(&ht, 0.1) => Some((Some(rt), Some(ht))),
+                Some(_) => None,
             })
             .collect::<Vec<_>>();
 
@@ -418,14 +415,11 @@ mod tests {
         let failed_comparison = ref_trips
             .into_iter()
             .zip(hrdf_trips)
-            .filter_map(|(rt, ht)| {
-                if let Some(ht) = ht
-                    && !rt.approx_equal(&ht, 0.1)
-                {
-                    Some((Some(rt), Some(ht)))
-                } else {
-                    None
-                }
+            .filter_map(|(rt, ht)| match ht {
+                // OJP found a route but the engine did not
+                None => Some((Some(rt), None)),
+                Some(ht) if !rt.approx_equal(&ht, 0.1) => Some((Some(rt), Some(ht))),
+                Some(_) => None,
             })
             .collect::<Vec<_>>();
 
@@ -555,14 +549,44 @@ mod tests {
             started.elapsed()
         );
         for f in failures.iter() {
-            if let (Some(ojp_trip), Some(hrdf_trip)) = f {
+            if let (Some(ojp_trip), hrdf_trip) = f {
                 eprintln!(
                     "{} - {}",
                     ojp_trip.departure_id().expect("failed to get departure_id"),
                     ojp_trip.arrival_id().expect("failed to get arrival_id")
                 );
                 eprintln!("OJP: \n{ojp_trip}");
-                eprintln!("HRDF: \n{hrdf_trip}");
+                match hrdf_trip {
+                    Some(hrdf_trip) => eprintln!("HRDF: \n{hrdf_trip}"),
+                    None => eprintln!("HRDF: no route found"),
+                }
+            }
+        }
+        assert!(failures.is_empty());
+    }
+
+    #[test(tokio::test)]
+    #[ignore = "requires downloading external HRDF data"]
+    async fn test_journeys_reverse() {
+        let hrdf = shared_hrdf_2025().await;
+        let started = Instant::now();
+        let failures = test_paths_validity_reverse(&hrdf, &IDS).await.unwrap();
+        log::info!(
+            "Time elapsed for all the reverse HRDF tests: {:?}",
+            started.elapsed()
+        );
+        for f in failures.iter() {
+            if let (Some(ojp_trip), hrdf_trip) = f {
+                eprintln!(
+                    "{} - {}",
+                    ojp_trip.departure_id().expect("failed to get departure_id"),
+                    ojp_trip.arrival_id().expect("failed to get arrival_id")
+                );
+                eprintln!("OJP: \n{ojp_trip}");
+                match hrdf_trip {
+                    Some(hrdf_trip) => eprintln!("HRDF (reverse): \n{hrdf_trip}"),
+                    None => eprintln!("HRDF (reverse): no route found"),
+                }
             }
         }
         assert!(failures.is_empty());

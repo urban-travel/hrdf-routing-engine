@@ -157,9 +157,9 @@ impl Route {
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub enum RoutingAlgorithmMode {
-    SolveFromDepartureStopToArrivalStop,
-    SolveFromDepartureStopToReachableArrivalStops,
-    SolveFromArrivalStopToReachableDepartureStops,
+    OneToOneStop,
+    OneToManyStops,
+    ManyToOneStops,
 }
 
 pub struct RoutingAlgorithmArgs {
@@ -183,26 +183,18 @@ impl RoutingAlgorithmArgs {
 
     pub fn solve_from_departure_stop_to_arrival_stop(arrival_stop_id: i32) -> Self {
         Self::new(
-            RoutingAlgorithmMode::SolveFromDepartureStopToArrivalStop,
+            RoutingAlgorithmMode::OneToOneStop,
             Some(arrival_stop_id),
             None,
         )
     }
 
     pub fn solve_from_departure_stop_to_reachable_arrival_stops(time_limit: NaiveDateTime) -> Self {
-        Self::new(
-            RoutingAlgorithmMode::SolveFromDepartureStopToReachableArrivalStops,
-            None,
-            Some(time_limit),
-        )
+        Self::new(RoutingAlgorithmMode::OneToManyStops, None, Some(time_limit))
     }
 
     pub fn solve_from_arrival_stop_to_reachable_departure_stops(time_limit: NaiveDateTime) -> Self {
-        Self::new(
-            RoutingAlgorithmMode::SolveFromArrivalStopToReachableDepartureStops,
-            None,
-            Some(time_limit),
-        )
+        Self::new(RoutingAlgorithmMode::ManyToOneStops, None, Some(time_limit))
     }
 
     // Getters/Setters

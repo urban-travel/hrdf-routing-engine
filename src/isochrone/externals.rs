@@ -1,10 +1,13 @@
 use std::env;
-use std::fs::{self, File};
+#[cfg(feature = "hectare")]
+use std::fs;
+use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::path::Path;
 
 use geo::{BooleanOps, MultiPolygon, Polygon};
 use geojson::{FeatureCollection, GeoJson};
+#[cfg(feature = "hectare")]
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -14,6 +17,7 @@ use zip::ZipArchive;
 
 use crate::RResult;
 
+#[cfg(feature = "hectare")]
 use super::utils::lv95_to_wgs84;
 
 pub const LAKES_GEOJSON_URLS: [&str; 20] = [

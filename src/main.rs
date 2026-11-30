@@ -1,7 +1,9 @@
 use futures::future::join_all;
 use hrdf_routing_engine::{Cli, Mode, WalkNetworkArgs};
 use std::error::Error;
+#[cfg(feature = "hectare")]
 use std::fs::File;
+#[cfg(feature = "hectare")]
 use std::io::Write;
 use std::sync::Arc;
 

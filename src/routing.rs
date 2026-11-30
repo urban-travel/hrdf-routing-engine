@@ -82,6 +82,7 @@ pub fn plan_journey_reverse(
 /// Finds the route that takes the least time while arriving the earliest possioble.
 /// It basically moves from the departure stop to the arrival stop.
 /// The departure date and time must be within the timetable period.
+#[cfg(test)]
 pub fn plan_shortest_journey_with_reverse(
     hrdf: &Hrdf,
     departure_stop_id: i32,
