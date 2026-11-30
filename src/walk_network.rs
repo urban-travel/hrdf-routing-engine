@@ -23,7 +23,7 @@ use crate::{
 
 pub use coverage::CoverageArea;
 use coverage::walk_radius_m;
-use coverage::{GEOFABRIK_INDEX_URL, geofabrik_extract_boundary};
+use coverage::{GEOFABRIK_INDEX_URL, geofabrik_extract_boundary, is_geofabrik_url};
 use graph::MIN_COMPONENT_NODES;
 pub use graph::WalkGraph;
 use osm::OsmData;
@@ -139,16 +139,18 @@ impl WalkNetwork {
             "walk_network_v{CACHE_FORMAT_VERSION}_{source_hash}.cache"
         ));
 
-        if !force_rebuild_cache && cache_path.exists() {
-            return Self::load(&cache_path);
+        if !force_rebuild_cache && let Some(network) = Self::load_cached(&cache_path) {
+            return Ok(network);
         }
 
         let pbf_path = local_pbf(&cache_dir, pbf_url_or_path).await?;
         let mut network = Self::from_pbf(&pbf_path)?;
         // A Geofabrik extract has all foot ways within its boundary.
-        let index = geofabrik_index(&cache_dir, force_rebuild_cache).await?;
-        if let Some(boundary) = geofabrik_extract_boundary(&index, pbf_url_or_path)? {
-            network = network.with_coverage(CoverageArea::from_polygon(&boundary));
+        if is_geofabrik_url(pbf_url_or_path) {
+            let index = geofabrik_index(&cache_dir, force_rebuild_cache).await?;
+            if let Some(boundary) = geofabrik_extract_boundary(&index, pbf_url_or_path)? {
+                network = network.with_coverage(CoverageArea::from_polygon(&boundary));
+            }
         }
         network.save(&cache_path)?;
         Ok(network)
@@ -196,8 +198,8 @@ impl WalkNetwork {
             hex::encode(hasher.finalize())
         );
         let cache_path = cache_dir.join(format!("{prefix}_{minutes}min.cache"));
-        if !force_rebuild_cache && cache_path.exists() {
-            return Self::load(&cache_path);
+        if !force_rebuild_cache && let Some(network) = Self::load_cached(&cache_path) {
+            return Ok(network);
         }
 
         let area = CoverageArea::around(
@@ -325,14 +327,34 @@ impl WalkNetwork {
         Ok(network)
     }
 
+    /// The network in the cache, if there is one that can be read (else it is rebuilt).
+    fn load_cached(cache_path: &Path) -> Option<Self> {
+        if !cache_path.exists() {
+            return None;
+        }
+        match Self::load(cache_path) {
+            Ok(network) => Some(network),
+            Err(err) => {
+                log::warn!(
+                    "Rebuilding the walking network, {} can't be read: {err}",
+                    cache_path.display()
+                );
+                None
+            }
+        }
+    }
+
     fn load(cache_path: &Path) -> RResult<Self> {
         log::info!("Loading walking network from {}...", cache_path.display());
         let data = std::fs::read(cache_path)?;
         Ok(postcard::from_bytes(&data)?)
     }
 
+    /// Writes to a temporary file first, so that an interrupted write leaves no partial cache.
     fn save(&self, cache_path: &Path) -> RResult<()> {
-        std::fs::write(cache_path, postcard::to_stdvec(self)?)?;
+        let partial = cache_path.with_extension("part");
+        std::fs::write(&partial, postcard::to_stdvec(self)?)?;
+        std::fs::rename(&partial, cache_path)?;
         Ok(())
     }
 
@@ -444,6 +466,23 @@ mod tests {
             loaded.nearest_node(lv95(1.0, 1.0), 5.0).map(|(n, _)| n),
             network.nearest_node(lv95(1.0, 1.0), 5.0).map(|(n, _)| n)
         );
+    }
+
+    #[test]
+    fn an_unreadable_cache_is_rebuilt_instead_of_failing() {
+        let dir = std::env::temp_dir().join(format!("walk_network_cache_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache_path = dir.join("walk_network.cache");
+
+        let bytes = postcard::to_stdvec(&network()).unwrap();
+        std::fs::write(&cache_path, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(WalkNetwork::load_cached(&cache_path).is_none());
+
+        network().save(&cache_path).unwrap();
+        assert!(!cache_path.with_extension("part").exists());
+        assert!(WalkNetwork::load_cached(&cache_path).is_some());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test_log::test(tokio::test)]

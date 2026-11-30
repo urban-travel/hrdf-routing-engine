@@ -199,20 +199,26 @@ pub fn geofabrik_extract_boundary(
     index_json: &str,
     pbf_url: &str,
 ) -> RResult<Option<MultiPolygon>> {
-    fn file_name(url: &str) -> Option<&str> {
-        url.strip_prefix("https://download.geofabrik.de/")?
-            .rsplit('/')
-            .next()
-    }
-    let Some(name) = file_name(pbf_url) else {
+    let Some(name) = geofabrik_file_name(pbf_url) else {
         return Ok(None);
     };
     let index: GeofabrikIndex = serde_json::from_str(index_json)?;
     Ok(index
         .features
         .iter()
-        .find(|f| file_name(&f.properties.urls.pbf) == Some(name))
+        .find(|f| geofabrik_file_name(&f.properties.urls.pbf) == Some(name))
         .map(|f| f.geometry.to_lv95()))
+}
+
+/// Whether this PBF URL or path is a Geofabrik download, whose extract boundary is in the index.
+pub fn is_geofabrik_url(pbf_url_or_path: &str) -> bool {
+    geofabrik_file_name(pbf_url_or_path).is_some()
+}
+
+fn geofabrik_file_name(url: &str) -> Option<&str> {
+    url.strip_prefix("https://download.geofabrik.de/")?
+        .rsplit('/')
+        .next()
 }
 
 #[derive(Debug, Deserialize)]
