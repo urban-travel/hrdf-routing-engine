@@ -95,8 +95,16 @@ fn deg_to_sex(angle: f64) -> f64 {
 /// https://github.com/antistatique/swisstopo
 fn deg_to_sec(angle: f64) -> f64 {
     let deg = angle as i64;
-    let min = ((angle - deg as f64) * 100.0) as i64;
-    let sec = (((angle - deg as f64) * 100.0) - min as f64) * 100.0;
+    let minutes = (angle - deg as f64) * 100.0;
+    // The seconds are below 60, so the part after the minutes is below 0.6. A whole minute such
+    // as 7.27 (7°27') can be stored as 7.26999…, which must not be read as 26 minutes and 100
+    // seconds.
+    let min = if minutes.fract() >= 0.8 {
+        minutes.ceil()
+    } else {
+        minutes.trunc()
+    } as i64;
+    let sec = (minutes - min as f64) * 100.0;
 
     sec + min as f64 * 60.0 + deg as f64 * 3600.0
 }
@@ -203,6 +211,21 @@ mod tests {
             "Northing was {}, expected ~1199646",
             northing
         );
+    }
+
+    #[test]
+    fn test_wgs84_to_lv95_whole_arc_minutes_are_not_shifted() {
+        // 7.45° and 46.5° are exactly 7°27' and 46°30'. They used to be shifted by 40".
+        for (latitude, longitude) in [(46.948, 7.45), (46.5, 7.439), (46.5, 7.5)] {
+            let (easting, northing) = wgs84_to_lv95(latitude, longitude);
+            let (nearby_easting, nearby_northing) =
+                wgs84_to_lv95(latitude + 1e-7, longitude + 1e-7);
+            assert!(
+                (easting - nearby_easting).abs() < 1.0 && (northing - nearby_northing).abs() < 1.0,
+                "({latitude}, {longitude}) is at ({easting}, {northing}), \
+                 ({nearby_easting}, {nearby_northing}) right next to it"
+            );
+        }
     }
 
     #[test]
