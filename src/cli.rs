@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use chrono::{Duration, NaiveDateTime};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[cfg(feature = "hectare")]
 use crate::IsochroneHectareArgs;
@@ -394,7 +394,70 @@ pub struct Cli {
     // Maximum number of cores used. If 0 is given all cores are automatically assigned
     #[arg(long, default_value_t = 4)]
     pub num_threads: usize,
+    #[command(flatten)]
+    pub walk: WalkNetworkArgs,
     /// What mode is used
     #[command(subcommand)]
     pub mode: Mode,
+}
+
+/// How to walk before the first vehicle and after the last one (in a straight line unless
+/// `--walk-network` is given).
+#[derive(Args, Debug, Clone)]
+pub struct WalkNetworkArgs {
+    /// Walk along the OpenStreetMap network before the first and after the last vehicle, instead
+    /// of in a straight line. Takes an OSM PBF file (`--walk-network=<path or URL>`), the extract
+    /// of Switzerland by default
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "PBF", num_args = 0..=1, require_equals = true, default_missing_value = crate::SWITZERLAND_PBF_URL)]
+    pub walk_network: Option<String>,
+    /// With --walk-network, how far in meters an isochrone reaches beyond the walking network
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "METERS", default_value_t = crate::DEFAULT_MAX_OFFROAD_DISTANCE_M, requires = "walk_network")]
+    pub max_offroad_distance: f64,
+    /// With --walk-network, every stop within this walk in minutes is a starting point, in addition
+    /// to the --num-starting-points closest ones
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES, requires = "walk_network")]
+    pub max_start_walk: i64,
+    /// With --walk-network, the network also covers the stops abroad that public transport reaches
+    /// within this time in minutes (beyond, isochrones walk in straight lines). 0 keeps the given
+    /// extract only
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_WALK_NETWORK_REACH_MINUTES, requires = "walk_network")]
+    pub walk_network_reach: i64,
+}
+
+#[cfg(all(test, feature = "walk-network"))]
+mod walk_network_args_tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    #[test]
+    fn the_walk_network_reaches_60_minutes_abroad_unless_told_otherwise() {
+        let cli = Cli::try_parse_from(["hrdf", "--walk-network", "debug"]).unwrap();
+        assert_eq!(
+            cli.walk.walk_network.as_deref(),
+            Some(crate::SWITZERLAND_PBF_URL)
+        );
+        assert_eq!(cli.walk.walk_network_reach, 60);
+
+        let cli = Cli::try_parse_from([
+            "hrdf",
+            "--walk-network",
+            "--walk-network-reach",
+            "120",
+            "debug",
+        ])
+        .unwrap();
+        assert_eq!(cli.walk.walk_network_reach, 120);
+    }
+
+    #[test]
+    fn the_reach_of_the_walk_network_needs_the_walk_network() {
+        assert!(Cli::try_parse_from(["hrdf", "--walk-network-reach", "120", "debug"]).is_err());
+        let cli = Cli::try_parse_from(["hrdf", "debug"]).unwrap();
+        assert!(cli.walk.walk_network.is_none());
+    }
 }

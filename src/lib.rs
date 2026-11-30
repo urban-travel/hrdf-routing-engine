@@ -4,9 +4,16 @@ mod debug;
 mod error;
 mod isochrone;
 mod journey;
+#[cfg(all(test, feature = "walk-network"))]
+mod network_walk_tests;
 mod routing;
 mod service;
+#[cfg(test)]
+mod straight_line_isochrone_tests;
 mod utils;
+mod walk;
+#[cfg(feature = "walk-network")]
+mod walk_network;
 
 pub use app::{
     run_average, run_average_reverse, run_comparison, run_optimal, run_optimal_reverse, run_simple,
@@ -16,7 +23,7 @@ pub use app::{
 pub use app::{run_surface_per_ha, run_surface_per_ha_reverse};
 #[cfg(feature = "hectare")]
 pub use cli::HectareRoutingArgs;
-pub use cli::{Cli, Mode};
+pub use cli::{Cli, Mode, WalkNetworkArgs};
 pub use debug::run_debug;
 pub use error::RResult;
 pub use isochrone::externals::{ExcludedPolygons, LAKES_GEOJSON_URLS};
@@ -32,6 +39,11 @@ pub use isochrone::{
 pub use journey::{JourneyArgs, ReverseJourneyArgs};
 pub use routing::{Route, plan_journey, plan_journey_reverse, plan_shortest_journey};
 pub use service::run_service;
+pub use walk::WalkModel;
+#[cfg(feature = "walk-network")]
+pub use walk::{DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, NetworkWalk};
+#[cfg(feature = "walk-network")]
+pub use walk_network::{DEFAULT_WALK_NETWORK_REACH_MINUTES, SWITZERLAND_PBF_URL, WalkNetwork};
 
 #[cfg(test)]
 mod tests {
@@ -486,6 +498,7 @@ mod tests {
                 .unwrap();
             let routes = compute_routes_from_origin(
                 hrdf,
+                &crate::WalkModel::StraightLine,
                 coordinates.latitude().unwrap(),
                 coordinates.longitude().unwrap(),
                 departure_at,
@@ -639,6 +652,7 @@ mod tests {
         std::thread::spawn(move || {
             let routes = compute_routes_from_origin(
                 &hrdf_thread,
+                &crate::WalkModel::StraightLine,
                 47.42233030307928,
                 7.5698344995492715,
                 departure_at,
@@ -713,6 +727,7 @@ mod tests {
         let records = run_surface_per_ha_reverse(
             &hrdf,
             &polygons,
+            &crate::WalkModel::StraightLine,
             vec![record],
             arrival_at,
             &routing,
@@ -723,6 +738,7 @@ mod tests {
         let expected = compute_optimal_isochrones_reverse(
             &hrdf,
             &polygons,
+            &crate::WalkModel::StraightLine,
             ReverseIsochroneArgs {
                 latitude,
                 longitude,

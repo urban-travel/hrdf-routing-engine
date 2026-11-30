@@ -2,7 +2,7 @@ use orx_parallel::*;
 use std::time::Instant;
 
 use crate::isochrone::{self, IsochroneDisplayMode, compute_isochrones};
-use crate::{IsochroneArgs, RResult, ReverseIsochroneArgs};
+use crate::{IsochroneArgs, RResult, ReverseIsochroneArgs, WalkModel};
 use chrono::Duration;
 use geo::MultiPolygon;
 use hrdf_parser::{Coordinates, Hrdf};
@@ -26,6 +26,7 @@ use self::isochrone::utils::wgs84_to_lv95;
 pub fn run_simple(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     display_mode: IsochroneDisplayMode,
     num_threads: usize,
@@ -40,6 +41,7 @@ pub fn run_simple(
     let iso = compute_isochrones(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         display_mode,
         num_threads,
@@ -58,6 +60,7 @@ pub fn run_simple(
 pub fn run_average(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     num_threads: usize,
@@ -72,6 +75,7 @@ pub fn run_average(
     let iso = compute_average_isochrones(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         delta_time,
         num_threads,
@@ -97,6 +101,7 @@ pub fn run_average(
 pub fn run_surface_per_ha(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     hectare: HectareData,
     isochrone_args: IsochroneHectareArgs,
     delta_time: Duration,
@@ -152,6 +157,7 @@ pub fn run_surface_per_ha(
                 let opt_iso = compute_optimal_isochrones(
                     &hrdf,
                     &excluded_polygons,
+                    walk,
                     isochrone_args,
                     delta_time,
                     display_mode,
@@ -198,9 +204,11 @@ pub fn run_surface_per_ha(
 }
 
 #[cfg(feature = "hectare")]
+#[allow(clippy::too_many_arguments)]
 pub fn run_surface_per_ha_reverse(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     records: Vec<HectareJobsRecord>,
     arrival_at: chrono::NaiveDateTime,
     routing: &HectareRoutingArgs,
@@ -229,6 +237,7 @@ pub fn run_surface_per_ha_reverse(
             let opt_iso = compute_optimal_isochrones_reverse(
                 hrdf,
                 excluded_polygons,
+                walk,
                 isochrone_args,
                 delta_time,
                 IsochroneDisplayMode::Circles,
@@ -251,6 +260,7 @@ pub fn run_surface_per_ha_reverse(
 pub fn run_optimal(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     display_mode: IsochroneDisplayMode,
@@ -265,6 +275,7 @@ pub fn run_optimal(
     let opt_iso = compute_optimal_isochrones(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         delta_time,
         display_mode,
@@ -287,6 +298,7 @@ pub fn run_optimal(
 pub fn run_worst(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     display_mode: IsochroneDisplayMode,
@@ -301,6 +313,7 @@ pub fn run_worst(
     let opt_iso = compute_worst_isochrones(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         delta_time,
         display_mode,
@@ -322,6 +335,7 @@ pub fn run_comparison(
     hrdf_2025: Hrdf,
     hrdf_2026: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args_2025: IsochroneArgs,
     isochrone_args_2026: IsochroneArgs,
     delta_time: Duration,
@@ -337,6 +351,7 @@ pub fn run_comparison(
     let isochrones_2025 = compute_optimal_isochrones(
         &hrdf_2025,
         &excluded_polygons,
+        walk,
         isochrone_args_2025,
         delta_time,
         display_mode,
@@ -358,6 +373,7 @@ pub fn run_comparison(
     let isochrones_2026 = compute_optimal_isochrones(
         &hrdf_2026,
         &excluded_polygons,
+        walk,
         isochrone_args_2026,
         delta_time,
         display_mode,
@@ -382,6 +398,7 @@ pub fn run_comparison(
 pub fn run_simple_reverse(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     display_mode: IsochroneDisplayMode,
     num_threads: usize,
@@ -396,6 +413,7 @@ pub fn run_simple_reverse(
     let iso = compute_isochrones_reverse(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         display_mode,
         num_threads,
@@ -417,6 +435,7 @@ pub fn run_simple_reverse(
 pub fn run_optimal_reverse(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     delta_time: Duration,
     display_mode: IsochroneDisplayMode,
@@ -431,6 +450,7 @@ pub fn run_optimal_reverse(
     let opt_iso = compute_optimal_isochrones_reverse(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         delta_time,
         display_mode,
@@ -453,6 +473,7 @@ pub fn run_optimal_reverse(
 pub fn run_average_reverse(
     hrdf: Hrdf,
     excluded_polygons: MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     delta_time: Duration,
     num_threads: usize,
@@ -467,6 +488,7 @@ pub fn run_average_reverse(
     let iso = compute_average_isochrones_reverse(
         &hrdf,
         &excluded_polygons,
+        walk,
         isochrone_args,
         delta_time,
         num_threads,

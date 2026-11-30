@@ -1,5 +1,5 @@
 use futures::future::join_all;
-use hrdf_routing_engine::{Cli, Mode};
+use hrdf_routing_engine::{Cli, Mode, WalkNetworkArgs};
 use std::error::Error;
 use std::fs::File;
 use std::io::Write;
@@ -9,15 +9,58 @@ use chrono::Duration;
 use clap::Parser;
 use hrdf_parser::Hrdf;
 use hrdf_routing_engine::{
-    ExcludedPolygons, LAKES_GEOJSON_URLS, plan_journey, plan_journey_reverse, run_average,
-    run_average_reverse, run_comparison, run_debug, run_optimal, run_optimal_reverse, run_service,
-    run_simple, run_simple_reverse, run_worst,
+    ExcludedPolygons, LAKES_GEOJSON_URLS, WalkModel, plan_journey, plan_journey_reverse,
+    run_average, run_average_reverse, run_comparison, run_debug, run_optimal, run_optimal_reverse,
+    run_service, run_simple, run_simple_reverse, run_worst,
 };
 #[cfg(feature = "hectare")]
 use hrdf_routing_engine::{
     HectareData, load_hectare_jobs, run_surface_per_ha, run_surface_per_ha_reverse,
 };
 use log::LevelFilter;
+
+/// Walk along the OpenStreetMap network if `--walk-network` is given, in a straight line otherwise.
+/// The network reaches the stops abroad within `--walk-network-reach` of the timetable's rides.
+#[cfg(feature = "walk-network")]
+async fn walk_model(
+    args: &WalkNetworkArgs,
+    force_rebuild: bool,
+    cache_prefix: &Option<String>,
+    hrdf: &Hrdf,
+) -> Result<WalkModel, Box<dyn Error>> {
+    use hrdf_routing_engine::{NetworkWalk, WalkNetwork};
+
+    let Some(source) = &args.walk_network else {
+        return Ok(WalkModel::StraightLine);
+    };
+    let network = if args.walk_network_reach > 0 {
+        WalkNetwork::try_new_reaching(
+            source,
+            hrdf.data_storage(),
+            Duration::minutes(args.walk_network_reach),
+            force_rebuild,
+            cache_prefix.clone(),
+        )
+        .await?
+    } else {
+        WalkNetwork::try_new(source, force_rebuild, cache_prefix.clone()).await?
+    };
+    Ok(WalkModel::Network(NetworkWalk::new(
+        Arc::new(network),
+        args.max_offroad_distance,
+        Duration::minutes(args.max_start_walk),
+    )))
+}
+
+#[cfg(not(feature = "walk-network"))]
+async fn walk_model(
+    _args: &WalkNetworkArgs,
+    _force_rebuild: bool,
+    _cache_prefix: &Option<String>,
+    _hrdf: &Hrdf,
+) -> Result<WalkModel, Box<dyn Error>> {
+    Ok(WalkModel::StraightLine)
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -86,14 +129,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Mode::Serve { address, ports } => {
             let hrdf_2026 =
                 Hrdf::try_from_year(2026, cli.force_rebuild, cli.cache_prefix.clone()).await?;
+            let walk =
+                walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf_2026).await?;
             let ahrdf = Arc::new(hrdf_2026);
             let services: Vec<_> = ports
                 .into_iter()
                 .map(|p| {
                     let value = excluded_polygons.clone();
                     let hrdf = Arc::clone(&ahrdf);
+                    let walk = walk.clone();
                     async move {
-                        run_service(hrdf, cli.num_threads, value, address, p).await;
+                        run_service(hrdf, cli.num_threads, value, walk, address, p).await;
                     }
                 })
                 .collect();
@@ -111,9 +157,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_optimal(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 Duration::minutes(delta_time),
                 mode,
@@ -132,9 +180,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_worst(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 Duration::minutes(delta_time),
                 mode,
@@ -152,9 +202,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_simple(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 mode,
                 cli.num_threads,
@@ -171,9 +223,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk =
+                walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf_2026).await?;
             run_average(
                 hrdf_2026,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 Duration::minutes(delta_time),
                 cli.num_threads,
@@ -199,13 +254,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let hrdf_new = Hrdf::try_from_date(
                 args_new.departure_at.date(),
                 cli.force_rebuild,
-                cli.cache_prefix,
+                cli.cache_prefix.clone(),
             )
             .await?;
+            let walk =
+                walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf_new).await?;
             run_comparison(
                 hrdf_old,
                 hrdf_new,
                 excluded_polygons,
+                &walk,
                 args_old,
                 args_new,
                 Duration::minutes(delta_time),
@@ -225,9 +283,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_simple_reverse(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 mode,
                 cli.num_threads,
@@ -245,9 +305,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_optimal_reverse(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 Duration::minutes(delta_time),
                 mode,
@@ -265,9 +327,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             run_average_reverse(
                 hrdf,
                 excluded_polygons,
+                &walk,
                 isochrone_args,
                 Duration::minutes(delta_time),
                 cli.num_threads,
@@ -291,9 +355,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 cli.cache_prefix.clone(),
             )
             .await?;
+            let walk =
+                walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf_2026).await?;
             let surfaces = run_surface_per_ha(
                 hrdf_2026,
                 excluded_polygons,
+                &walk,
                 hectare,
                 isochrone_args.clone(),
                 Duration::minutes(delta_time),
@@ -318,11 +385,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let records =
                 load_hectare_jobs(&url, cli.force_rebuild, cli.cache_prefix.clone()).await?;
-            let hrdf =
-                Hrdf::try_from_date(arrival_at.date(), cli.force_rebuild, cli.cache_prefix).await?;
+            let hrdf = Hrdf::try_from_date(
+                arrival_at.date(),
+                cli.force_rebuild,
+                cli.cache_prefix.clone(),
+            )
+            .await?;
+            let walk = walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf).await?;
             let surfaces = run_surface_per_ha_reverse(
                 &hrdf,
                 &excluded_polygons,
+                &walk,
                 records,
                 arrival_at,
                 &routing,

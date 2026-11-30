@@ -143,60 +143,17 @@ pub fn haversine_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     radius_of_earth_km * c
 }
 
-/// Adjusts the departure time from a stop, given the person is walking from long/lat to stop
-pub fn adjust_departure_at(
-    departure_at: NaiveDateTime,
-    time_limit: Duration,
-    origin_point_latitude: f64,
-    origin_point_longitude: f64,
-    departure_stop: &Stop,
-) -> (NaiveDateTime, Duration) {
-    let distance = {
-        let coord = departure_stop.wgs84_coordinates().unwrap();
+/// Time to walk in a straight line between a point (lat/lon) and a stop.
+pub fn straight_line_walk_duration(latitude: f64, longitude: f64, stop: &Stop) -> Duration {
+    let coord = stop.wgs84_coordinates().unwrap();
+    let distance = haversine_distance(
+        latitude,
+        longitude,
+        coord.latitude().expect("Wrong coordinate system"),
+        coord.longitude().expect("Wrong coordinate system"),
+    ) * 1000.0;
 
-        haversine_distance(
-            origin_point_latitude,
-            origin_point_longitude,
-            coord.latitude().expect("Wrong coordinate system"),
-            coord.longitude().expect("Wrong coordinate system"),
-        ) * 1000.0
-    };
-
-    let duration = distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR);
-
-    let adjusted_departure_at = departure_at.checked_add_signed(duration).unwrap();
-    let adjusted_time_limit = time_limit - duration;
-
-    (adjusted_departure_at, adjusted_time_limit)
-}
-
-/// Adjusts the arrival time at a stop for reverse isochrone.
-/// The person walks from the arrival stop to the final destination, so they must arrive
-/// at the stop earlier to have time to walk.
-pub fn adjust_arrival_at(
-    arrival_at: NaiveDateTime,
-    time_limit: Duration,
-    destination_latitude: f64,
-    destination_longitude: f64,
-    arrival_stop: &Stop,
-) -> (NaiveDateTime, Duration) {
-    let distance = {
-        let coord = arrival_stop.wgs84_coordinates().unwrap();
-
-        haversine_distance(
-            destination_latitude,
-            destination_longitude,
-            coord.latitude().expect("Wrong coordinate system"),
-            coord.longitude().expect("Wrong coordinate system"),
-        ) * 1000.0
-    };
-
-    let walking_duration = distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR);
-
-    let adjusted_arrival_at = arrival_at.checked_sub_signed(walking_duration).unwrap();
-    let adjusted_time_limit = time_limit - walking_duration;
-
-    (adjusted_arrival_at, adjusted_time_limit)
+    distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR)
 }
 
 #[derive(Debug, Clone, Copy)]

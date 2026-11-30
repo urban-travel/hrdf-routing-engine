@@ -31,6 +31,9 @@ pub enum RError {
     CsvError(#[from] csv::Error),
     #[error("Reqwest error: {0}")]
     ReqwestError(#[from] reqwest::Error),
+    #[cfg(feature = "walk-network")]
+    #[error("OSM PBF error: {0}")]
+    OsmPbf(#[from] osmpbf::Error),
     #[cfg(feature = "hectare")]
     #[error("Failed decompress data: {0}")]
     Decompress(#[from] ZipError),

@@ -46,6 +46,7 @@ pub fn compute_routing_with_cache<'a>(
         data_storage,
         departure_stop_id,
         departure_at,
+        args.end_footpaths(),
         &mut hash_route_cache,
         departure_cache,
     );
@@ -78,6 +79,7 @@ pub fn compute_routing_with_cache<'a>(
                         route,
                         &mut solutions,
                         args.time_limit(),
+                        args.end_footpaths(),
                     )
                 })
             }
@@ -111,6 +113,7 @@ pub fn create_initial_routes<'a>(
     data_storage: &'a DataStorage,
     departure_stop_id: i32,
     departure_at: NaiveDateTime,
+    start_with_footpath: bool,
     hash_route_cache: &mut FxHashMap<(i32, i32), Option<u64>>,
     departure_cache: &DepartureCache<'a>,
 ) -> RouteQueue {
@@ -135,6 +138,10 @@ pub fn create_initial_routes<'a>(
             visited_stops.insert(departure_stop_id);
             routes.push(Route::new(vec![section], visited_stops));
         }
+    }
+
+    if !start_with_footpath {
+        return routes;
     }
 
     if let Some(stop_connections) = get_stop_connections(data_storage, departure_stop_id) {
@@ -187,6 +194,7 @@ fn can_continue_exploration_one_to_many(
     route: &Route,
     solutions: &mut FxHashMap<i32, Route>,
     time_limit: NaiveDateTime,
+    end_with_footpath: bool,
 ) -> bool {
     fn evaluate_candidate(
         data_storage: &DataStorage,
@@ -207,7 +215,11 @@ fn can_continue_exploration_one_to_many(
     }
 
     if route.last_section().journey_id().is_none() {
-        evaluate_candidate(data_storage, route.clone(), solutions, time_limit);
+        // A route ending with a footpath is still explored further (the footpath can lead to
+        // another vehicle), but it is only a solution if journeys may end with a footpath.
+        if end_with_footpath {
+            evaluate_candidate(data_storage, route.clone(), solutions, time_limit);
+        }
     } else {
         let last_section = route.last_section();
         let journey = last_section.journey(data_storage).unwrap();
@@ -341,6 +353,7 @@ pub fn compute_routing_reverse(
         data_storage,
         arrival_stop_id,
         arrival_at,
+        args.end_footpaths(),
         &mut hash_route_cache,
         &arrival_cache,
         &connection_times.incoming_stop_connections_by_stop_id,
@@ -377,6 +390,7 @@ pub fn compute_routing_reverse(
                         route,
                         &mut solutions,
                         args.time_limit(),
+                        args.end_footpaths(),
                     )
                 })
             }
@@ -410,6 +424,7 @@ pub fn create_initial_routes_reverse<'a>(
     data_storage: &'a DataStorage,
     arrival_stop_id: i32,
     arrival_at: NaiveDateTime,
+    end_with_footpath: bool,
     hash_route_cache: &mut FxHashMap<(i32, i32), Option<u64>>,
     arrival_cache: &ArrivalCache<'a>,
     incoming_stop_connections_by_stop_id: &FxHashMap<i32, FxHashSet<i32>>,
@@ -435,6 +450,10 @@ pub fn create_initial_routes_reverse<'a>(
             visited_stops.insert(arrival_stop_id);
             routes.push(Route::new(vec![section], visited_stops));
         }
+    }
+
+    if !end_with_footpath {
+        return routes;
     }
 
     if let Some(stop_connections) = get_incoming_stop_connections(
@@ -493,6 +512,7 @@ fn can_continue_exploration_one_to_many_reverse(
     route: &Route,
     solutions: &mut FxHashMap<i32, Route>,
     time_limit: NaiveDateTime,
+    start_with_footpath: bool,
 ) -> bool {
     fn evaluate_candidate_reverse(
         data_storage: &DataStorage,
@@ -515,7 +535,12 @@ fn can_continue_exploration_one_to_many_reverse(
     }
 
     // Evaluate the frontier stop (arrival_stop_id = physical departure) as a candidate.
-    evaluate_candidate_reverse(data_storage, route.clone(), solutions, time_limit);
+    // The route is built backwards, so a last section that is a footpath is physically the
+    // first leg: it is still explored further, but only a solution if journeys may start with a
+    // footpath.
+    if start_with_footpath || route.last_section().journey_id().is_some() {
+        evaluate_candidate_reverse(data_storage, route.clone(), solutions, time_limit);
+    }
 
     if route.last_section().journey_id().is_some() {
         let last_section = route.last_section();
