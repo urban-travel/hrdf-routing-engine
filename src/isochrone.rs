@@ -308,13 +308,7 @@ pub fn compute_average_isochrones(
                 verbose,
             );
 
-            // FIXME: durations are measured from the window center `departure_at` instead of this
-            // iteration's departure `*dep` (the reverse version correctly uses `*arr`). Fixing it
-            // changes `test_json/straight_line_average_bern_contour.json`, so it is done separately.
-            walk.area_points(
-                unique_coordinates_from_routes(&routes, departure_at),
-                time_limit,
-            )
+            walk.area_points(unique_coordinates_from_routes(&routes, *dep), time_limit)
         })
         .collect::<Vec<_>>();
     let bounding_box = walk.align_bounding_box(data.iter().fold(
