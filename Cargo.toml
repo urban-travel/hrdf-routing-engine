@@ -23,7 +23,9 @@ kd-tree = "0.6.2"
 log = "0.4.34"
 # For -Zminimal-versions
 native-tls = "0.2.18"
-orx-parallel = "4.0.0"
+# The rayon pool lets a thread that waits for a nested parallel computation run other work, so
+# nesting on the global pool cannot deadlock (it does with the default pool)
+orx-parallel = { version = "4.0.0", features = ["persistent-pool-rayon"] }
 osmpbf = { version = "0.3", optional = true }
 postcard = { version = "1.1.3", features = ["use-std"] }
 pretty_assertions = "1.4.1"
