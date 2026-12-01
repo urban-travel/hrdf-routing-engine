@@ -14,11 +14,10 @@ use hrdf_parser::{CoordinateSystem, Coordinates, DataStorage, Model};
 use kd_tree::{KdPoint, KdTree};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use url::Url;
 
 use crate::{
     RResult, isochrone::constants::WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
-    isochrone::utils::wgs84_to_lv95,
+    isochrone::utils::wgs84_to_lv95, utils::is_url,
 };
 
 pub use coverage::CoverageArea;
@@ -402,7 +401,7 @@ async fn geofabrik_index(cache_dir: &Path, force_download: bool) -> RResult<Stri
 
 /// The path of a PBF file, downloaded to the cache directory first if it is a URL.
 async fn local_pbf(cache_dir: &Path, pbf_url_or_path: &str) -> RResult<String> {
-    if Url::parse(pbf_url_or_path).is_err() {
+    if !is_url(pbf_url_or_path) {
         return Ok(pbf_url_or_path.to_string());
     }
     let source_hash = hex::encode(Sha256::digest(pbf_url_or_path.as_bytes()));

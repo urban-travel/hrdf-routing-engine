@@ -10,12 +10,11 @@ use geojson::{FeatureCollection, GeoJson};
 #[cfg(feature = "hectare")]
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use url::Url;
 
 #[cfg(feature = "hectare")]
 use zip::ZipArchive;
 
-use crate::RResult;
+use crate::{RResult, utils::is_url};
 
 #[cfg(feature = "hectare")]
 use super::utils::lv95_to_wgs84;
@@ -121,7 +120,7 @@ impl ExcludedPolygons {
 
                 // The cache must be built.
                 // If cache loading has failed, the cache must be rebuilt.
-                let data_path = if Url::parse(url).is_ok() {
+                let data_path = if is_url(url) {
                     let data_path = env::temp_dir()
                         .join(&unique_filename)
                         .to_string_lossy()
@@ -209,7 +208,7 @@ impl HectareData {
         } else {
             // The cache must be built.
             // If cache loading has failed, the cache must be rebuilt.
-            let compressed_data_path = if Url::parse(url_or_path).is_ok() {
+            let compressed_data_path = if is_url(url_or_path) {
                 let compressed_data_path = env::temp_dir()
                     .join(format!("{unique_filename}.zip"))
                     .into_os_string()
@@ -344,7 +343,7 @@ pub async fn load_hectare_jobs(
         return Ok(records);
     }
 
-    let file = if Url::parse(url_or_path).is_ok() {
+    let file = if is_url(url_or_path) {
         log::info!("Downloading Hectare jobs from {url_or_path}...");
         let mut response = reqwest::get(url_or_path).await?.error_for_status()?;
         let mut file = tempfile::tempfile()?;
