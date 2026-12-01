@@ -95,8 +95,16 @@ fn deg_to_sex(angle: f64) -> f64 {
 /// https://github.com/antistatique/swisstopo
 fn deg_to_sec(angle: f64) -> f64 {
     let deg = angle as i64;
-    let min = ((angle - deg as f64) * 100.0) as i64;
-    let sec = (((angle - deg as f64) * 100.0) - min as f64) * 100.0;
+    let minutes = (angle - deg as f64) * 100.0;
+    // The seconds are below 60, so the part after the minutes is below 0.6. A whole minute such
+    // as 7.27 (7°27') can be stored as 7.26999…, which must not be read as 26 minutes and 100
+    // seconds.
+    let min = if minutes.fract() >= 0.8 {
+        minutes.ceil()
+    } else {
+        minutes.trunc()
+    } as i64;
+    let sec = (minutes - min as f64) * 100.0;
 
     sec + min as f64 * 60.0 + deg as f64 * 3600.0
 }
@@ -143,60 +151,17 @@ pub fn haversine_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     radius_of_earth_km * c
 }
 
-/// Adjusts the departure time from a stop, given the person is walking from long/lat to stop
-pub fn adjust_departure_at(
-    departure_at: NaiveDateTime,
-    time_limit: Duration,
-    origin_point_latitude: f64,
-    origin_point_longitude: f64,
-    departure_stop: &Stop,
-) -> (NaiveDateTime, Duration) {
-    let distance = {
-        let coord = departure_stop.wgs84_coordinates().unwrap();
+/// Time to walk in a straight line between a point (lat/lon) and a stop.
+pub fn straight_line_walk_duration(latitude: f64, longitude: f64, stop: &Stop) -> Duration {
+    let coord = stop.wgs84_coordinates().unwrap();
+    let distance = haversine_distance(
+        latitude,
+        longitude,
+        coord.latitude().expect("Wrong coordinate system"),
+        coord.longitude().expect("Wrong coordinate system"),
+    ) * 1000.0;
 
-        haversine_distance(
-            origin_point_latitude,
-            origin_point_longitude,
-            coord.latitude().expect("Wrong coordinate system"),
-            coord.longitude().expect("Wrong coordinate system"),
-        ) * 1000.0
-    };
-
-    let duration = distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR);
-
-    let adjusted_departure_at = departure_at.checked_add_signed(duration).unwrap();
-    let adjusted_time_limit = time_limit - duration;
-
-    (adjusted_departure_at, adjusted_time_limit)
-}
-
-/// Adjusts the arrival time at a stop for reverse isochrone.
-/// The person walks from the arrival stop to the final destination, so they must arrive
-/// at the stop earlier to have time to walk.
-pub fn adjust_arrival_at(
-    arrival_at: NaiveDateTime,
-    time_limit: Duration,
-    destination_latitude: f64,
-    destination_longitude: f64,
-    arrival_stop: &Stop,
-) -> (NaiveDateTime, Duration) {
-    let distance = {
-        let coord = arrival_stop.wgs84_coordinates().unwrap();
-
-        haversine_distance(
-            destination_latitude,
-            destination_longitude,
-            coord.latitude().expect("Wrong coordinate system"),
-            coord.longitude().expect("Wrong coordinate system"),
-        ) * 1000.0
-    };
-
-    let walking_duration = distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR);
-
-    let adjusted_arrival_at = arrival_at.checked_sub_signed(walking_duration).unwrap();
-    let adjusted_time_limit = time_limit - walking_duration;
-
-    (adjusted_arrival_at, adjusted_time_limit)
+    distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -246,6 +211,21 @@ mod tests {
             "Northing was {}, expected ~1199646",
             northing
         );
+    }
+
+    #[test]
+    fn test_wgs84_to_lv95_whole_arc_minutes_are_not_shifted() {
+        // 7.45° and 46.5° are exactly 7°27' and 46°30'. They used to be shifted by 40".
+        for (latitude, longitude) in [(46.948, 7.45), (46.5, 7.439), (46.5, 7.5)] {
+            let (easting, northing) = wgs84_to_lv95(latitude, longitude);
+            let (nearby_easting, nearby_northing) =
+                wgs84_to_lv95(latitude + 1e-7, longitude + 1e-7);
+            assert!(
+                (easting - nearby_easting).abs() < 1.0 && (northing - nearby_northing).abs() < 1.0,
+                "({latitude}, {longitude}) is at ({easting}, {northing}), \
+                 ({nearby_easting}, {nearby_northing}) right next to it"
+            );
+        }
     }
 
     #[test]

@@ -5,6 +5,8 @@
 #   requirements of this crate, and its dependencies
 # - os-check: runs the test suite on mac and windows
 # - coverage: runs the test suite and collects coverage information
+# Only ubuntu / stable runs the ignored tests, which download the HRDF timetable and the OSM
+# extract of Switzerland and need several GB of memory. The other jobs run the self-contained tests.
 # See check.yml for information about how the concurrency cancellation and workflow triggering works
 permissions:
   contents: read
@@ -25,6 +27,9 @@ jobs:
         # run on stable and beta to ensure that tests won't break on the next version of the rust
         # toolchain
         toolchain: [stable, beta]
+        include:
+          - toolchain: stable
+            test_args: --include-ignored --test-threads 1
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,12 +46,12 @@ jobs:
       - name: cargo test --locked
         env: # Or as an environment variable
           TOKEN: ${{ secrets.TOKEN }}
-        run: cargo test --locked --all-features --all-targets -- --include-ignored --test-threads 1
+        run: cargo test --locked --all-features --all-targets -- ${{ matrix.test_args }}
       # https://github.com/rust-lang/cargo/issues/6669
       - name: cargo test --doc
         env: # Or as an environment variable
           TOKEN: ${{ secrets.TOKEN }}
-        run: cargo test --locked --all-features --doc -- --include-ignored --test-threads 1
+        run: cargo test --locked --all-features --doc -- ${{ matrix.test_args }}
   minimal:
     # This action chooses the oldest version of the dependencies permitted by Cargo.toml to ensure
     # that this crate is compatible with the minimal version that this crate and its dependencies
@@ -87,7 +92,7 @@ jobs:
       - name: cargo test
         env: # Or as an environment variable
           TOKEN: ${{ secrets.TOKEN }}
-        run: cargo test --locked --all-features --all-targets -- --include-ignored --test-threads 1
+        run: cargo test --locked --all-features --all-targets
   os-check:
     # run cargo test on mac and windows
     runs-on: ${{ matrix.os }}
@@ -114,7 +119,7 @@ jobs:
       - name: cargo test
         env: # Or as an environment variable
           TOKEN: ${{ secrets.TOKEN }}
-        run: cargo test --locked --all-features --all-targets -- --include-ignored --test-threads 1
+        run: cargo test --locked --all-features --all-targets
   coverage:
     # use llvm-cov to build and collect coverage and outputs in a format that
     # is compatible with codecov.io
@@ -155,7 +160,7 @@ jobs:
       - name: cargo llvm-cov
         env: # Or as an environment variable
           TOKEN: ${{ secrets.TOKEN }}
-        run: cargo llvm-cov --locked --all-features --lcov --output-path lcov.info -- --include-ignored --test-threads 1
+        run: cargo llvm-cov --locked --all-features --lcov --output-path lcov.info
       - name: Record Rust version
         run: echo "RUST=$(rustc --version)" >> "$GITHUB_ENV"
       - name: Upload to codecov.io

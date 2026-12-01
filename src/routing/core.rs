@@ -63,7 +63,7 @@ pub fn compute_routing_with_cache<'a>(
         }
 
         let can_continue_exploration: Box<dyn FnMut(&Route) -> bool> = match args.mode() {
-            RoutingAlgorithmMode::SolveFromDepartureStopToArrivalStop => Box::new(|route| {
+            RoutingAlgorithmMode::OneToOneStop => Box::new(|route| {
                 can_continue_exploration_one_to_one(
                     data_storage,
                     route,
@@ -71,16 +71,14 @@ pub fn compute_routing_with_cache<'a>(
                     args.arrival_stop_id(),
                 )
             }),
-            RoutingAlgorithmMode::SolveFromDepartureStopToReachableArrivalStops => {
-                Box::new(|route| {
-                    can_continue_exploration_one_to_many(
-                        data_storage,
-                        route,
-                        &mut solutions,
-                        args.time_limit(),
-                    )
-                })
-            }
+            RoutingAlgorithmMode::OneToManyStops => Box::new(|route| {
+                can_continue_exploration_one_to_many(
+                    data_storage,
+                    route,
+                    &mut solutions,
+                    args.time_limit(),
+                )
+            }),
             _ => panic!("Unsupported mode for forward routing"),
         };
 
@@ -329,10 +327,7 @@ pub fn compute_routing_reverse(
     args: RoutingAlgorithmArgs,
 ) -> FxHashMap<i32, RouteResult> {
     let arrival_cache = ArrivalCache::default();
-    if matches!(
-        args.mode(),
-        RoutingAlgorithmMode::SolveFromArrivalStopToReachableDepartureStops
-    ) {
+    if matches!(args.mode(), RoutingAlgorithmMode::ManyToOneStops) {
         arrival_cache.minimum_time.set(Some(args.time_limit()));
     }
     let mut hash_route_cache = FxHashMap::default();
@@ -358,7 +353,7 @@ pub fn compute_routing_reverse(
         }
 
         let can_continue_exploration: Box<dyn FnMut(&Route) -> bool> = match args.mode() {
-            RoutingAlgorithmMode::SolveFromDepartureStopToArrivalStop => Box::new(|route| {
+            RoutingAlgorithmMode::OneToOneStop => Box::new(|route| {
                 let can_continue = can_continue_exploration_one_to_one_reverse(
                     data_storage,
                     route,
@@ -370,16 +365,14 @@ pub fn compute_routing_reverse(
                 }
                 can_continue
             }),
-            RoutingAlgorithmMode::SolveFromArrivalStopToReachableDepartureStops => {
-                Box::new(|route| {
-                    can_continue_exploration_one_to_many_reverse(
-                        data_storage,
-                        route,
-                        &mut solutions,
-                        args.time_limit(),
-                    )
-                })
-            }
+            RoutingAlgorithmMode::ManyToOneStops => Box::new(|route| {
+                can_continue_exploration_one_to_many_reverse(
+                    data_storage,
+                    route,
+                    &mut solutions,
+                    args.time_limit(),
+                )
+            }),
             _ => panic!("Unsupported mode for reverse routing"),
         };
 

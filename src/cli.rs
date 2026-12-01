@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use chrono::{Duration, NaiveDateTime};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[cfg(feature = "hectare")]
 use crate::IsochroneHectareArgs;
@@ -33,6 +33,10 @@ pub struct IsochroneArgsBuilder {
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
     num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
     verbose: bool,
@@ -53,6 +57,7 @@ impl IsochroneArgsBuilder {
             interval,
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk,
             verbose,
         } = self;
 
@@ -64,6 +69,7 @@ impl IsochroneArgsBuilder {
             interval: Duration::minutes(interval),
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk: Duration::minutes(max_start_walk),
             verbose,
         })
     }
@@ -153,39 +159,48 @@ pub struct IsochroneHectareArgsBuilder {
     /// Departure date and time
     #[arg(short, long, default_value_t = String::from("2025-04-10 07:30:00"))]
     departure_at: String,
+    #[command(flatten)]
+    routing: HectareRoutingArgs,
+}
+
+#[cfg(feature = "hectare")]
+#[derive(Parser, Debug)]
+pub struct HectareRoutingArgs {
     /// Maximum time of the isochrone in minutes
-    #[arg(short, long, default_value_t = 60)]
-    time_limit: i64,
+    #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(i64).range(1..))]
+    pub time_limit: i64,
     /// Maximum number of connections
     #[arg(short, long, default_value_t = 10)]
-    max_num_explorable_connections: i32,
+    pub max_num_explorable_connections: i32,
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
-    num_starting_points: usize,
+    pub num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    pub max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
-    verbose: bool,
+    pub verbose: bool,
 }
 
 #[cfg(feature = "hectare")]
 impl IsochroneHectareArgsBuilder {
     pub fn finalize(self) -> RResult<IsochroneHectareArgs> {
-        let Self {
-            departure_at,
-            time_limit,
-            max_num_explorable_connections,
-            num_starting_points,
-            verbose,
-        } = self;
-
         Ok(IsochroneHectareArgs {
-            departure_at: NaiveDateTime::parse_from_str(&departure_at, "%Y-%m-%d %H:%M:%S")?,
-            time_limit: Duration::minutes(time_limit),
-            max_num_explorable_connections,
-            num_starting_points,
-            verbose,
+            departure_at: parse_hectare_time(&self.departure_at)?,
+            time_limit: Duration::minutes(self.routing.time_limit),
+            max_num_explorable_connections: self.routing.max_num_explorable_connections,
+            num_starting_points: self.routing.num_starting_points,
+            max_start_walk: Duration::minutes(self.routing.max_start_walk),
+            verbose: self.routing.verbose,
         })
     }
+}
+
+#[cfg(feature = "hectare")]
+fn parse_hectare_time(value: &str) -> Result<NaiveDateTime, chrono::ParseError> {
+    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
 }
 
 #[derive(Parser, Debug, Clone)]
@@ -211,6 +226,10 @@ pub struct ReverseIsochroneArgsBuilder {
     /// Number of starting points
     #[arg(short, long, default_value_t = 5)]
     num_starting_points: usize,
+    /// Every stop within this walk in minutes is a starting point, in addition to the
+    /// --num-starting-points closest ones
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_MAX_START_WALK_MINUTES)]
+    max_start_walk: i64,
     /// Verbose on or off
     #[arg(short, long, default_value_t = false)]
     verbose: bool,
@@ -226,6 +245,7 @@ impl ReverseIsochroneArgsBuilder {
             interval,
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk,
             verbose,
         } = self;
 
@@ -237,6 +257,7 @@ impl ReverseIsochroneArgsBuilder {
             interval: Duration::minutes(interval),
             max_num_explorable_connections,
             num_starting_points,
+            max_start_walk: Duration::minutes(max_start_walk),
             verbose,
         })
     }
@@ -357,6 +378,25 @@ pub enum Mode {
         #[arg(short, long, default_value_t = String::from("https://dam-api.bfs.admin.ch/hub/api/dam/assets/32686751/master"))]
         url: String,
     },
+    /// Reverse optimal isochrone per hectare (largest surface)
+    #[cfg(feature = "hectare")]
+    HectareReverse {
+        /// Arrival date and time
+        #[arg(short, long, default_value = "2025-04-10 07:30:00", value_parser = parse_hectare_time)]
+        arrival_at: NaiveDateTime,
+        #[command(flatten)]
+        routing: HectareRoutingArgs,
+        /// The +/- duration on which to compute the optimal (in minutes)
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..))]
+        delta_time: i64,
+        /// The URL or path to the CSV containing the number of jobs per hectare
+        #[arg(
+            short,
+            long,
+            default_value = "https://data.geo.admin.ch/ch.bfs.betriebszaehlungen/betriebszaehlungen_2024/betriebszaehlungen_2024_ha_2056.csv"
+        )]
+        url: String,
+    },
 }
 
 #[derive(Parser)]
@@ -371,7 +411,65 @@ pub struct Cli {
     // Maximum number of cores used. If 0 is given all cores are automatically assigned
     #[arg(long, default_value_t = 4)]
     pub num_threads: usize,
+    #[command(flatten)]
+    pub walk: WalkNetworkArgs,
     /// What mode is used
     #[command(subcommand)]
     pub mode: Mode,
+}
+
+/// How to walk before the first vehicle and after the last one (in a straight line unless
+/// `--walk-network` is given).
+#[derive(Args, Debug, Clone)]
+pub struct WalkNetworkArgs {
+    /// Walk along the OpenStreetMap network before the first and after the last vehicle, instead
+    /// of in a straight line. Takes an OSM PBF file (`--walk-network=<path or URL>`), the extract
+    /// of Switzerland by default
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "PBF", num_args = 0..=1, require_equals = true, default_missing_value = crate::SWITZERLAND_PBF_URL)]
+    pub walk_network: Option<String>,
+    /// With --walk-network, how far in meters an isochrone reaches beyond the walking network
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "METERS", default_value_t = crate::DEFAULT_MAX_OFFROAD_DISTANCE_M, requires = "walk_network")]
+    pub max_offroad_distance: f64,
+    /// With --walk-network, the network also covers the stops abroad that public transport reaches
+    /// within this time in minutes (beyond, isochrones walk in straight lines). 0 keeps the given
+    /// extract only
+    #[cfg(feature = "walk-network")]
+    #[arg(long, value_name = "MINUTES", default_value_t = crate::DEFAULT_WALK_NETWORK_REACH_MINUTES, requires = "walk_network")]
+    pub walk_network_reach: i64,
+}
+
+#[cfg(all(test, feature = "walk-network"))]
+mod walk_network_args_tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    #[test]
+    fn the_walk_network_reaches_60_minutes_abroad_unless_told_otherwise() {
+        let cli = Cli::try_parse_from(["hrdf", "--walk-network", "debug"]).unwrap();
+        assert_eq!(
+            cli.walk.walk_network.as_deref(),
+            Some(crate::SWITZERLAND_PBF_URL)
+        );
+        assert_eq!(cli.walk.walk_network_reach, 60);
+
+        let cli = Cli::try_parse_from([
+            "hrdf",
+            "--walk-network",
+            "--walk-network-reach",
+            "120",
+            "debug",
+        ])
+        .unwrap();
+        assert_eq!(cli.walk.walk_network_reach, 120);
+    }
+
+    #[test]
+    fn the_reach_of_the_walk_network_needs_the_walk_network() {
+        assert!(Cli::try_parse_from(["hrdf", "--walk-network-reach", "120", "debug"]).is_err());
+        let cli = Cli::try_parse_from(["hrdf", "debug"]).unwrap();
+        assert!(cli.walk.walk_network.is_none());
+    }
 }
