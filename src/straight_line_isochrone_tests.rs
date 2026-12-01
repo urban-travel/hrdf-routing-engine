@@ -15,6 +15,7 @@ use crate::{
         utils::{distance_between_2_points, multi_polygon_to_lv95},
     },
     routing::{compute_routes_from_origin, compute_routes_to_destination},
+    shared_hrdf_2025,
     utils::create_date_time,
 };
 
@@ -240,7 +241,7 @@ fn reverse_points(hrdf: &Hrdf, args: &ReverseIsochroneArgs) -> Vec<(Coordinates,
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data"]
 async fn straight_line_isochrones_unchanged() {
-    let hrdf = Hrdf::try_from_year(2025, false, None).await.unwrap();
+    let hrdf = shared_hrdf_2025().await;
     let no_exclusion = MultiPolygon::new(vec![]);
 
     for (city_name, city) in [("bern", BERN), ("geneva", GENEVA)] {

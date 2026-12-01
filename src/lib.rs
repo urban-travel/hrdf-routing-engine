@@ -45,6 +45,23 @@ pub use walk::{DEFAULT_MAX_START_WALK_MINUTES, WalkModel};
 #[cfg(feature = "walk-network")]
 pub use walk_network::{DEFAULT_WALK_NETWORK_REACH_MINUTES, SWITZERLAND_PBF_URL, WalkNetwork};
 
+/// The 2025 timetable, loaded once and shared by every test that needs it. Each copy takes
+/// several GB, more than CI runners can hold if every test module loads its own.
+#[cfg(test)]
+async fn shared_hrdf_2025() -> std::sync::Arc<hrdf_parser::Hrdf> {
+    static HRDF: tokio::sync::OnceCell<std::sync::Arc<hrdf_parser::Hrdf>> =
+        tokio::sync::OnceCell::const_new();
+    HRDF.get_or_init(|| async {
+        std::sync::Arc::new(
+            hrdf_parser::Hrdf::try_from_year(2025, false, None)
+                .await
+                .unwrap(),
+        )
+    })
+    .await
+    .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use std::{env, error::Error, fs::read_to_string, time::Instant};
@@ -56,6 +73,7 @@ mod tests {
             compute_routes_from_origin, find_origin_stops_within_time_limit,
             find_reachable_stops_within_time_limit, plan_shortest_journey_with_reverse,
         },
+        shared_hrdf_2025,
         utils::create_date_time,
     };
     use chrono::{Duration, NaiveDateTime, TimeDelta, Timelike};
@@ -168,18 +186,6 @@ mod tests {
         (8572453, 8591998),
         (8500236, 8511236),
     ];
-
-    static SHARED_HRDF_2025: tokio::sync::OnceCell<std::sync::Arc<Hrdf>> =
-        tokio::sync::OnceCell::const_new();
-
-    async fn shared_hrdf_2025() -> std::sync::Arc<Hrdf> {
-        SHARED_HRDF_2025
-            .get_or_init(|| async {
-                std::sync::Arc::new(Hrdf::try_from_year(2025, false, None).await.unwrap())
-            })
-            .await
-            .clone()
-    }
 
     #[test(tokio::test)]
     #[ignore = "requires downloading external HRDF data"]
@@ -729,10 +735,8 @@ mod tests {
             compute_optimal_isochrones_reverse, run_surface_per_ha_reverse,
         };
 
-        let arrival_at = create_date_time(2026, 1, 12, 8, 0);
-        let hrdf = Hrdf::try_from_date(arrival_at.date(), false, None)
-            .await
-            .unwrap();
+        let arrival_at = create_date_time(2025, 6, 17, 8, 0);
+        let hrdf = shared_hrdf_2025().await;
         let polygons = ExcludedPolygons::try_new(&LAKES_GEOJSON_URLS, false, None)
             .await
             .unwrap();

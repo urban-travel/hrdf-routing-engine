@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Instant};
 
 use chrono::Duration;
 use geo::MultiPolygon;
-use hrdf_parser::{CoordinateSystem, Coordinates, Hrdf, Model};
+use hrdf_parser::{CoordinateSystem, Coordinates, Model};
 use tokio::sync::OnceCell;
 
 use crate::{
@@ -10,17 +10,11 @@ use crate::{
     IsochroneDisplayMode, NetworkWalk, SWITZERLAND_PBF_URL, WalkModel, WalkNetwork,
     isochrone::{compute_isochrones, utils::wgs84_to_lv95},
     routing::compute_routes_from_origin,
+    shared_hrdf_2025,
     utils::create_date_time,
 };
 
-static HRDF: OnceCell<Arc<Hrdf>> = OnceCell::const_new();
 static NETWORK: OnceCell<Arc<WalkNetwork>> = OnceCell::const_new();
-
-async fn hrdf() -> Arc<Hrdf> {
-    HRDF.get_or_init(|| async { Arc::new(Hrdf::try_from_year(2025, false, None).await.unwrap()) })
-        .await
-        .clone()
-}
 
 async fn network() -> Arc<WalkNetwork> {
     NETWORK
@@ -89,7 +83,7 @@ async fn walking_around_lake_zurich_takes_much_longer_than_a_straight_line() {
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
 async fn network_access_walks_are_never_shorter_than_straight_line_walks() {
-    let hrdf = hrdf().await;
+    let hrdf = shared_hrdf_2025().await;
     let walk = network_walk().await;
     let time_limit = Duration::minutes(20);
 
@@ -125,7 +119,7 @@ async fn network_access_walks_are_never_shorter_than_straight_line_walks() {
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
 async fn network_routes_may_start_and_end_with_a_footpath() {
-    let hrdf = hrdf().await;
+    let hrdf = shared_hrdf_2025().await;
     let walk = network_walk().await;
     let args = bern_args(Duration::minutes(45));
 
@@ -166,7 +160,7 @@ async fn network_routes_may_start_and_end_with_a_footpath() {
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
 async fn network_isochrones_are_not_larger_than_straight_line_ones() {
-    let hrdf = hrdf().await;
+    let hrdf = shared_hrdf_2025().await;
     let walk = network_walk().await;
     let no_exclusion = MultiPolygon::new(vec![]);
 
@@ -221,7 +215,7 @@ async fn network_isochrones_are_not_larger_than_straight_line_ones() {
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
 async fn every_stop_within_a_short_walk_is_a_starting_stop_in_both_walk_models() {
-    let hrdf = hrdf().await;
+    let hrdf = shared_hrdf_2025().await;
     let num_starting_points = 5;
     let max_start_walk = Duration::minutes(DEFAULT_MAX_START_WALK_MINUTES);
 
