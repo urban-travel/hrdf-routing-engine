@@ -6,3 +6,5 @@ deploy.sh
 .env
 extra
 lcov.info
+*.osm.pbf
+*.osm.part

@@ -1,4 +1,5 @@
 use chrono::{Days, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use url::Url;
 
 // TODO: ...
 
@@ -46,9 +47,31 @@ pub fn inner_threads(num_threads: usize, in_parallel: bool) -> usize {
     }
 }
 
+/// Whether a data source is a URL to download rather than a local path. A Windows path such as
+/// `C:\data\file.csv` also parses as a URL (with scheme `c`), so only HTTP(S) URLs count.
+pub fn is_url(url_or_path: &str) -> bool {
+    Url::parse(url_or_path).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_and_https_sources_are_urls() {
+        assert!(is_url(
+            "https://download.geofabrik.de/europe/switzerland-latest.osm.pbf"
+        ));
+        assert!(is_url("http://example.com/data.zip"));
+    }
+
+    #[test]
+    fn local_paths_are_not_urls_even_with_a_windows_drive_letter() {
+        assert!(!is_url("jobs.csv"));
+        assert!(!is_url("/tmp/jobs.csv"));
+        assert!(!is_url(r"c:\Users\runner\AppData\Local\Temp\jobs.csv"));
+        assert!(!is_url("C:/Users/runner/jobs.csv"));
+    }
 
     #[test]
     fn test_add_1_day() {

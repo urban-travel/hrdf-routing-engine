@@ -1,12 +1,10 @@
 # Run scheduled (rolling) jobs on a nightly basis, as your crate may break independently of any
-# given PR. E.g., updates to rust nightly and updates to this crates dependencies. See check.yml for
-# information about how the concurrency cancellation and workflow triggering works
+# given PR. E.g., updates to rust nightly and updates to this crates dependencies. They only run on
+# the schedule: on pushes and PRs they would repeat the test workflow. See check.yml for
+# information about how the concurrency cancellation works
 permissions:
   contents: read
 on:
-  push:
-    branches: [main]
-  pull_request:
   schedule:
     - cron: '7 7 * * *'
 concurrency:

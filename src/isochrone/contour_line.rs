@@ -7,11 +7,42 @@ use orx_parallel::*;
 
 use super::{
     constants::WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
-    utils::{distance_between_2_points, distance_to_time, lv95_to_wgs84, time_to_distance},
+    utils::{distance_between_2_points, distance_to_time, lv95_to_wgs84},
 };
 
 pub fn create_grid(
     data: &[(Coordinates, Duration)],
+    bounding_box: ((f64, f64), (f64, f64)),
+    time_limit: Duration,
+    search_radius: f64,
+    dx: f64,
+    num_threads: usize,
+) -> (Vec<(Coordinates, Duration)>, usize, usize, f64) {
+    create_mixed_grid(
+        &[GridPoints {
+            points: data,
+            search_radius,
+        }],
+        |_| 0,
+        bounding_box,
+        time_limit,
+        dx,
+        num_threads,
+    )
+}
+
+/// Points from which the time of a grid cell is computed: the earliest arrival, walking in a
+/// straight line from any of the points within `search_radius` of the cell.
+#[derive(Debug, Clone, Copy)]
+pub struct GridPoints<'a> {
+    pub points: &'a [(Coordinates, Duration)],
+    pub search_radius: f64,
+}
+
+/// Like [`create_grid`], but the time of each cell comes from the points `sources[source_of(cell)]`.
+pub fn create_mixed_grid(
+    sources: &[GridPoints],
+    source_of: impl Fn(Coordinates) -> usize + Sync,
     bounding_box: ((f64, f64), (f64, f64)),
     time_limit: Duration,
     dx: f64,
@@ -26,18 +57,25 @@ pub fn create_grid(
     let num_points_y = ((bounding_box.1.1 - bounding_box.0.1) / dx).ceil() as usize;
     println!("num_points_x = {num_points_x}, num_points_y = {num_points_y}");
 
-    let tree = KdTree::build_by_ordered_float(
-        data.iter()
-            .map(|&(coord, duration)| MyPoint {
-                point: [
-                    coord.easting().expect("Wrong coordinate system"),
-                    coord.northing().expect("Wrong coordinate system"),
-                ],
-                coord,
-                duration,
-            })
-            .collect(),
-    );
+    let trees: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            KdTree::build_by_ordered_float(
+                source
+                    .points
+                    .iter()
+                    .map(|&(coord, duration)| MyPoint {
+                        point: [
+                            coord.easting().expect("Wrong coordinate system"),
+                            coord.northing().expect("Wrong coordinate system"),
+                        ],
+                        coord,
+                        duration,
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
 
     let grid = (0..num_points_y)
         .into_par()
@@ -50,13 +88,14 @@ pub fn create_grid(
                 let x = bounding_box.0.0 + dx * x as f64;
 
                 let coord = Coordinates::new(CoordinateSystem::LV95, x, y);
+                let source = source_of(coord);
 
-                let points = tree.within_radius(
+                let points = trees[source].within_radius(
                     &[
                         coord.easting().expect("Wrong coordinate system"),
                         coord.northing().expect("Wrong coordinate system"),
                     ],
-                    time_to_distance(time_limit, WALKING_SPEED_IN_KILOMETERS_PER_HOUR),
+                    sources[source].search_radius,
                 );
 
                 if points.is_empty() {

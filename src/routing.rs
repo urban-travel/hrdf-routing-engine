@@ -6,14 +6,11 @@ mod models;
 mod route_impl;
 mod utils;
 
-use crate::isochrone::utils::adjust_arrival_at;
-use crate::isochrone::utils::adjust_departure_at;
 use crate::isochrone::utils::wgs84_to_lv95;
 use crate::routing::models::Transport;
-use hrdf_parser::DataStorage;
+use crate::walk::WalkModel;
 use hrdf_parser::Hrdf;
 use hrdf_parser::Model;
-use hrdf_parser::Stop;
 use hrdf_parser::{CoordinateSystem, Coordinates};
 pub use models::RouteResult as Route;
 pub use models::RouteSectionResult as RouteSection;
@@ -85,6 +82,7 @@ pub fn plan_journey_reverse(
 /// Finds the route that takes the least time while arriving the earliest possioble.
 /// It basically moves from the departure stop to the arrival stop.
 /// The departure date and time must be within the timetable period.
+#[cfg(test)]
 pub fn plan_shortest_journey_with_reverse(
     hrdf: &Hrdf,
     departure_stop_id: i32,
@@ -201,79 +199,42 @@ pub fn find_reachable_stops_within_time_limit(
     routes.into_values().collect()
 }
 
-// Find the stop in walking range. The stops are sorted by time to destination
-fn find_stops_in_time_range(
-    data_storage: &DataStorage,
-    origin_point_latitude: f64,
-    origin_point_longitude: f64,
-    departure_at: NaiveDateTime,
-    time_limit: Duration,
-) -> Vec<&Stop> {
-    let mut stops = data_storage
-        .stops()
-        .entries()
-        .into_iter()
-        .filter(|stop| stop.wgs84_coordinates().is_some())
-        .filter_map(|stop| {
-            let remaining_minutes = adjust_departure_at(
-                departure_at,
-                time_limit,
-                origin_point_latitude,
-                origin_point_longitude,
-                stop,
-            )
-            .1
-            .num_minutes();
-            (remaining_minutes > 0).then_some((stop, remaining_minutes))
-        })
-        // The stop list cannot be empty.
-        .collect::<Vec<_>>();
-    // Sort by remaining time descending (most slack first), matching the previous behavior.
-    stops.sort_by(|(_, lhs), (_, rhs)| rhs.cmp(lhs));
-    stops.into_iter().map(|(stop, _)| stop).collect::<Vec<_>>()
-}
-
 /// Given a starting point (long/lat) find the Routes given a time limit.
-/// We first find num_starting_points stops that are reachable by foot
+/// We first find the stops reachable on foot: every stop within max_start_walk, and at least the
+/// num_starting_points closest ones
 #[allow(clippy::too_many_arguments)]
 pub fn compute_routes_from_origin(
     hrdf: &Hrdf,
+    walk: &WalkModel,
     origin_point_latitude: f64,
     origin_point_longitude: f64,
     departure_at: NaiveDateTime,
     time_limit: Duration,
     num_starting_points: usize,
+    max_start_walk: Duration,
     num_threads: usize,
     max_num_explorable_connections: i32,
     verbose: bool,
 ) -> Vec<Route> {
-    // Create a list of stops close enough to be of interest
-    // We limit ourselves to the 10 closest. It may not be the best choice but otherwise the
-    // computation becomes very slow due to the combinatory nature of the problem
-    let departure_stops = find_stops_in_time_range(
+    // Each starting stop is a separate search, so only the closest stops are used: searching from
+    // every stop reachable on foot would be very slow
+    let departure_stops = walk.starting_stops(
         hrdf.data_storage(),
         origin_point_latitude,
         origin_point_longitude,
-        departure_at,
         time_limit,
-    )
-    .into_iter()
-    .take(num_starting_points)
-    .collect::<Vec<_>>();
+        num_starting_points,
+        max_start_walk,
+    );
 
     let departure_cache = DepartureCache::default();
     let mut routes = departure_stops
         .par()
         .num_threads(num_threads)
-        .flat_map(|departure_stop| {
+        .flat_map(|(departure_stop, walk_duration)| {
             // The departure time is calculated according to the time it takes to walk to the departure stop.
-            let (adjusted_departure_at, adjusted_time_limit) = adjust_departure_at(
-                departure_at,
-                time_limit,
-                origin_point_latitude,
-                origin_point_longitude,
-                departure_stop,
-            );
+            let adjusted_departure_at = departure_at.checked_add_signed(*walk_duration).unwrap();
+            let adjusted_time_limit = time_limit - *walk_duration;
             if verbose {
                 log::info!(
                     "Departure stop : {:?}, Adjusted departure at : {:?}, Adjusted time limit : {:?}",
@@ -346,73 +307,39 @@ pub fn find_origin_stops_within_time_limit(
     routes.into_values().collect()
 }
 
-// Find stops in walking range of the destination. Sorted by remaining time (descending).
-fn find_stops_in_time_range_reverse(
-    data_storage: &DataStorage,
-    destination_latitude: f64,
-    destination_longitude: f64,
-    arrival_at: NaiveDateTime,
-    time_limit: Duration,
-) -> Vec<&Stop> {
-    let mut stops: Vec<(&Stop, Duration)> = data_storage
-        .stops()
-        .entries()
-        .into_iter()
-        .filter(|stop| stop.wgs84_coordinates().is_some())
-        .map(|stop| {
-            let (_, remaining) = adjust_arrival_at(
-                arrival_at,
-                time_limit,
-                destination_latitude,
-                destination_longitude,
-                stop,
-            );
-            (stop, remaining)
-        })
-        .filter(|(_, remaining)| remaining.num_minutes() > 0)
-        .collect();
-
-    stops.sort_by(|(_, lhs), (_, rhs)| rhs.num_minutes().cmp(&lhs.num_minutes()));
-
-    stops.into_iter().map(|(stop, _)| stop).collect()
-}
-
 /// Given a destination point (lat/lon) and arrival time, find all origin stops
 /// from which the destination can be reached within the time limit.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_routes_to_destination(
     hrdf: &Hrdf,
+    walk: &WalkModel,
     destination_latitude: f64,
     destination_longitude: f64,
     arrival_at: NaiveDateTime,
     time_limit: Duration,
     num_starting_points: usize,
+    max_start_walk: Duration,
     num_threads: usize,
     max_num_explorable_connections: i32,
     verbose: bool,
 ) -> Vec<Route> {
-    let arrival_stops = find_stops_in_time_range_reverse(
+    let arrival_stops = walk.starting_stops(
         hrdf.data_storage(),
         destination_latitude,
         destination_longitude,
-        arrival_at,
         time_limit,
-    )
-    .into_iter()
-    .take(num_starting_points)
-    .collect::<Vec<_>>();
+        num_starting_points,
+        max_start_walk,
+    );
 
     let mut routes = arrival_stops
         .par()
         .num_threads(num_threads)
-        .flat_map(|arrival_stop| {
-            let (adjusted_arrival_at, adjusted_time_limit) = adjust_arrival_at(
-                arrival_at,
-                time_limit,
-                destination_latitude,
-                destination_longitude,
-                arrival_stop,
-            );
+        .flat_map(|(arrival_stop, walk_duration)| {
+            // The person walks from the arrival stop to the destination, so they must arrive at
+            // the stop earlier to have time to walk.
+            let adjusted_arrival_at = arrival_at.checked_sub_signed(*walk_duration).unwrap();
+            let adjusted_time_limit = time_limit - *walk_duration;
             if verbose {
                 log::info!(
                     "Arrival stop : {:?}, Adjusted arrival at : {:?}, Adjusted time limit : {:?}",
@@ -422,16 +349,20 @@ pub fn compute_routes_to_destination(
                 );
             }
 
-            let local_routes: Vec<_> = find_origin_stops_within_time_limit(
-                hrdf,
+            compute_routing_reverse(
+                hrdf.data_storage(),
                 arrival_stop.id(),
                 adjusted_arrival_at,
-                adjusted_time_limit,
                 max_num_explorable_connections,
                 verbose,
-            );
-
-            local_routes
+                RoutingAlgorithmArgs::solve_from_arrival_stop_to_reachable_departure_stops(
+                    adjusted_arrival_at
+                        .checked_sub_signed(adjusted_time_limit)
+                        .unwrap(),
+                ),
+            )
+            .into_values()
+            .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
 

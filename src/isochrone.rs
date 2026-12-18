@@ -1,6 +1,6 @@
 mod circles;
-mod constants;
-mod contour_line;
+pub(crate) mod constants;
+pub(crate) mod contour_line;
 pub(crate) mod externals;
 mod models;
 pub(crate) mod utils;
@@ -14,6 +14,7 @@ use crate::routing::Route;
 use crate::routing::compute_routes_from_origin;
 use crate::routing::compute_routes_to_destination;
 use crate::utils::inner_threads;
+use crate::walk::WalkModel;
 use constants::WALKING_SPEED_IN_KILOMETERS_PER_HOUR;
 use geo::BooleanOps;
 use geo::MultiPolygon;
@@ -42,6 +43,8 @@ pub struct IsochroneHectareArgs {
     pub max_num_explorable_connections: i32,
     /// Number of starting points
     pub num_starting_points: usize,
+    /// Every stop within this walk is a starting point, in addition to the closest ones
+    pub max_start_walk: Duration,
     /// Verbose on or off
     pub verbose: bool,
 }
@@ -55,6 +58,7 @@ pub struct IsochroneArgs {
     pub interval: Duration,
     pub max_num_explorable_connections: i32,
     pub num_starting_points: usize,
+    pub max_start_walk: Duration,
     pub verbose: bool,
 }
 
@@ -77,6 +81,7 @@ pub struct ReverseIsochroneArgs {
     pub interval: Duration,
     pub max_num_explorable_connections: i32,
     pub num_starting_points: usize,
+    pub max_start_walk: Duration,
     pub verbose: bool,
 }
 
@@ -95,6 +100,7 @@ impl Display for ReverseIsochroneArgs {
 pub fn compute_optimal_isochrones(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     display_mode: models::DisplayMode,
@@ -108,6 +114,7 @@ pub fn compute_optimal_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -134,6 +141,7 @@ pub fn compute_optimal_isochrones(
             compute_isochrones(
                 hrdf,
                 excluded_polygons,
+                walk,
                 IsochroneArgs {
                     latitude,
                     longitude,
@@ -142,6 +150,7 @@ pub fn compute_optimal_isochrones(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -171,6 +180,7 @@ pub fn compute_optimal_isochrones(
 pub fn compute_worst_isochrones(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     display_mode: models::DisplayMode,
@@ -184,6 +194,7 @@ pub fn compute_worst_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -210,6 +221,7 @@ pub fn compute_worst_isochrones(
             compute_isochrones(
                 hrdf,
                 excluded_polygons,
+                walk,
                 IsochroneArgs {
                     latitude,
                     longitude,
@@ -218,6 +230,7 @@ pub fn compute_worst_isochrones(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -248,6 +261,7 @@ pub fn compute_worst_isochrones(
 pub fn compute_average_isochrones(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     delta_time: Duration,
     num_threads: usize,
@@ -260,6 +274,7 @@ pub fn compute_average_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -291,35 +306,37 @@ pub fn compute_average_isochrones(
         .map(|dep| {
             let routes = compute_routes_from_origin(
                 hrdf,
+                walk,
                 latitude,
                 longitude,
                 *dep,
                 time_limit,
                 num_starting_points,
+                max_start_walk,
                 inner_threads(num_threads, true),
                 max_num_explorable_connections,
                 verbose,
             );
 
-            unique_coordinates_from_routes(&routes, departure_at)
+            walk.area_points(unique_coordinates_from_routes(&routes, *dep), time_limit)
         })
         .collect::<Vec<_>>();
-    let bounding_box = data.iter().fold(
+    let bounding_box = walk.align_bounding_box(data.iter().fold(
         ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
         |cover_bb, d| {
-            let bb = get_bounding_box(d, time_limit);
+            let bb = d.bounding_box(time_limit);
             let x0 = f64::min(cover_bb.0.0, bb.0.0);
             let x1 = f64::max(cover_bb.1.0, bb.1.0);
             let y0 = f64::min(cover_bb.0.1, bb.0.1);
             let y1 = f64::max(cover_bb.1.1, bb.1.1);
             ((x0, y0), (x1, y1))
         },
-    );
+    ));
 
     let dx = 100.0;
     let mut grids = data
         .into_iter()
-        .map(|d| contour_line::create_grid(&d, bounding_box, time_limit, dx, num_threads))
+        .map(|d| d.grid(bounding_box, time_limit, dx, num_threads))
         .collect::<Vec<_>>();
     let timesteps = grids.len();
     let grid_ini = grids.pop().expect("Grids was empty");
@@ -391,6 +408,7 @@ pub fn compute_average_isochrones(
 pub fn compute_isochrones(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: IsochroneArgs,
     display_mode: IsochroneDisplayMode,
     num_threads: usize,
@@ -403,8 +421,10 @@ pub fn compute_isochrones(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
+    let display_mode = walk.display_mode(display_mode);
 
     if verbose {
         log::info!(
@@ -423,11 +443,13 @@ pub fn compute_isochrones(
 
     let routes = compute_routes_from_origin(
         hrdf,
+        walk,
         latitude,
         longitude,
         departure_at,
         time_limit,
         num_starting_points,
+        max_start_walk,
         num_threads,
         max_num_explorable_connections,
         verbose,
@@ -440,19 +462,16 @@ pub fn compute_isochrones(
     let start_time = Instant::now();
 
     // We get only the stop coordinates
-    let data = unique_coordinates_from_routes(&routes, departure_at);
+    let data = walk.area_points(
+        unique_coordinates_from_routes(&routes, departure_at),
+        time_limit,
+    );
 
-    let bounding_box = get_bounding_box(&data, time_limit);
+    let bounding_box = walk.align_bounding_box(data.bounding_box(time_limit));
     let dx = 100.0;
 
     let grid = if display_mode == models::DisplayMode::ContourLine {
-        Some(contour_line::create_grid(
-            &data,
-            bounding_box,
-            time_limit,
-            dx,
-            num_threads,
-        ))
+        Some(data.grid(bounding_box, time_limit, dx, num_threads))
     } else {
         None
     };
@@ -468,7 +487,7 @@ pub fn compute_isochrones(
                 IsochroneDisplayMode::Circles => {
                     let num_points_circle = 6;
                     circles::get_polygons(
-                        &data,
+                        data.points(),
                         current_time_limit,
                         prev_time_limit,
                         num_points_circle,
@@ -526,6 +545,7 @@ pub fn compute_isochrones(
 pub fn compute_isochrones_reverse(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     display_mode: IsochroneDisplayMode,
     num_threads: usize,
@@ -538,8 +558,10 @@ pub fn compute_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
+    let display_mode = walk.display_mode(display_mode);
 
     if verbose {
         log::info!(
@@ -557,11 +579,13 @@ pub fn compute_isochrones_reverse(
 
     let routes = compute_routes_to_destination(
         hrdf,
+        walk,
         latitude,
         longitude,
         arrival_at,
         time_limit,
         num_starting_points,
+        max_start_walk,
         num_threads,
         max_num_explorable_connections,
         verbose,
@@ -573,19 +597,16 @@ pub fn compute_isochrones_reverse(
 
     let start_time = Instant::now();
 
-    let data = unique_coordinates_from_routes_reverse(&routes, arrival_at);
+    let data = walk.area_points(
+        unique_coordinates_from_routes_reverse(&routes, arrival_at),
+        time_limit,
+    );
 
-    let bounding_box = get_bounding_box(&data, time_limit);
+    let bounding_box = walk.align_bounding_box(data.bounding_box(time_limit));
     let dx = 100.0;
 
     let grid = if display_mode == models::DisplayMode::ContourLine {
-        Some(contour_line::create_grid(
-            &data,
-            bounding_box,
-            time_limit,
-            dx,
-            num_threads,
-        ))
+        Some(data.grid(bounding_box, time_limit, dx, num_threads))
     } else {
         None
     };
@@ -600,7 +621,7 @@ pub fn compute_isochrones_reverse(
                 IsochroneDisplayMode::Circles => {
                     let num_points_circle = 6;
                     circles::get_polygons(
-                        &data,
+                        data.points(),
                         current_time_limit,
                         prev_time_limit,
                         num_points_circle,
@@ -654,6 +675,7 @@ pub fn compute_isochrones_reverse(
 pub fn compute_optimal_isochrones_reverse(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     delta_time: Duration,
     display_mode: models::DisplayMode,
@@ -667,6 +689,7 @@ pub fn compute_optimal_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -685,6 +708,7 @@ pub fn compute_optimal_isochrones_reverse(
             compute_isochrones_reverse(
                 hrdf,
                 excluded_polygons,
+                walk,
                 ReverseIsochroneArgs {
                     latitude,
                     longitude,
@@ -693,6 +717,7 @@ pub fn compute_optimal_isochrones_reverse(
                     interval: isochrone_interval,
                     max_num_explorable_connections,
                     num_starting_points,
+                    max_start_walk,
                     verbose,
                 },
                 display_mode,
@@ -721,6 +746,7 @@ pub fn compute_optimal_isochrones_reverse(
 pub fn compute_average_isochrones_reverse(
     hrdf: &Hrdf,
     excluded_polygons: &MultiPolygon,
+    walk: &WalkModel,
     isochrone_args: ReverseIsochroneArgs,
     delta_time: Duration,
     num_threads: usize,
@@ -733,6 +759,7 @@ pub fn compute_average_isochrones_reverse(
         interval: isochrone_interval,
         max_num_explorable_connections,
         num_starting_points,
+        max_start_walk,
         verbose,
     } = isochrone_args;
 
@@ -754,36 +781,41 @@ pub fn compute_average_isochrones_reverse(
         .map(|arr| {
             let routes = compute_routes_to_destination(
                 hrdf,
+                walk,
                 latitude,
                 longitude,
                 *arr,
                 time_limit,
                 num_starting_points,
+                max_start_walk,
                 inner_threads(num_threads, true),
                 max_num_explorable_connections,
                 verbose,
             );
 
-            unique_coordinates_from_routes_reverse(&routes, *arr)
+            walk.area_points(
+                unique_coordinates_from_routes_reverse(&routes, *arr),
+                time_limit,
+            )
         })
         .collect::<Vec<_>>();
 
-    let bounding_box = data.iter().fold(
+    let bounding_box = walk.align_bounding_box(data.iter().fold(
         ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
         |cover_bb, d| {
-            let bb = get_bounding_box(d, time_limit);
+            let bb = d.bounding_box(time_limit);
             let x0 = f64::min(cover_bb.0.0, bb.0.0);
             let x1 = f64::max(cover_bb.1.0, bb.1.0);
             let y0 = f64::min(cover_bb.0.1, bb.0.1);
             let y1 = f64::max(cover_bb.1.1, bb.1.1);
             ((x0, y0), (x1, y1))
         },
-    );
+    ));
 
     let dx = 100.0;
     let mut grids = data
         .into_iter()
-        .map(|d| contour_line::create_grid(&d, bounding_box, time_limit, dx, num_threads))
+        .map(|d| d.grid(bounding_box, time_limit, dx, num_threads))
         .collect::<Vec<_>>();
     let timesteps = grids.len();
     let grid_ini = grids.pop().expect("Grids was empty");
@@ -939,7 +971,7 @@ pub(crate) fn unique_coordinates_from_routes_reverse(
     coordinates_duration.into_values().collect()
 }
 
-fn get_bounding_box(
+pub(crate) fn get_bounding_box(
     data: &[(Coordinates, Duration)],
     time_limit: Duration,
 ) -> ((f64, f64), (f64, f64)) {
@@ -1240,8 +1272,14 @@ mod polygon_tests {
         let bbox = get_bounding_box(&data, Duration::minutes(10));
         let dx = 100.0;
 
-        let (grid, nx, ny, dx) =
-            contour_line::create_grid(&data, bbox, Duration::minutes(10), dx, 1);
+        let (grid, nx, ny, dx) = contour_line::create_grid(
+            &data,
+            bbox,
+            Duration::minutes(10),
+            WalkModel::StraightLine.grid_search_radius(Duration::minutes(10)),
+            dx,
+            1,
+        );
 
         let result = contour_line::get_polygons(&grid, nx, ny, bbox.0, Duration::minutes(5), dx);
 
@@ -1271,16 +1309,18 @@ mod polygon_tests {
     #[test(tokio::test)]
     #[ignore = "requires downloading external HRDF data"]
     async fn test_polygon_generation_performance() {
-        let hrdf = Hrdf::try_from_year(2025, true, None).await.unwrap();
+        let hrdf = crate::shared_hrdf_2025().await;
         let departure_at = create_date_time(2025, 6, 15, 12, 10);
 
         let routes = compute_routes_from_origin(
             &hrdf,
+            &WalkModel::StraightLine,
             47.3769,
             8.5417, // Zürich
             departure_at,
             Duration::minutes(60),
             10,
+            Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
             8,
             10,
             false,
@@ -1302,8 +1342,14 @@ mod polygon_tests {
 
         // Measure contour mode
         let bbox = get_bounding_box(&data, Duration::minutes(60));
-        let (grid, nx, ny, dx) =
-            contour_line::create_grid(&data, bbox, Duration::minutes(60), 50.0, 1);
+        let (grid, nx, ny, dx) = contour_line::create_grid(
+            &data,
+            bbox,
+            Duration::minutes(60),
+            WalkModel::StraightLine.grid_search_radius(Duration::minutes(60)),
+            50.0,
+            1,
+        );
 
         let start = Instant::now();
         let contour_result =

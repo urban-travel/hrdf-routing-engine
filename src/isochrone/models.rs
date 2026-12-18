@@ -46,6 +46,12 @@ impl IsochroneMap {
         }
     }
 
+    /// Raw per-band polygons (WGS84), without the hole-cutting done by `get_polygons`.
+    #[cfg(test)]
+    pub(crate) fn band_polygons(&self) -> Vec<&MultiPolygon> {
+        self.isochrones.iter().map(|i| i.polygons()).collect()
+    }
+
     pub fn compute_areas(&self) -> Vec<f64> {
         self.isochrones.iter().map(|i| i.compute_area()).collect()
     }

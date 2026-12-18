@@ -212,3 +212,16 @@ Options:
 
 For each date-time, the optimal isochrone is computed in the span of `[departure-at - delta-time, departure-at + delta-time)`.
 
+### Hectare reverse
+
+Computes the optimal reverse isochrone for each hectare in the jobs CSV. Each hectare is the destination.
+The surface is computed for every minute in `[arrival-at - delta-time, arrival-at + delta-time)`, and the largest is retained.
+
+```sh
+cargo run --release -- hectare-reverse --arrival-at "2026-01-12 08:00:00" --time-limit 45
+```
+
+The command downloads the 2024 jobs CSV by default. Use `--url` to supply another URL or a local CSV path.
+The example writes `hectare_reverse_2026-01-12 08:00:00_PT2700S.json` with one record per hectare.
+Each record contains `reli`, `longitude`, `latitude`, `jobs` (the published `B08EMPT` count), and `area` in square metres.
+

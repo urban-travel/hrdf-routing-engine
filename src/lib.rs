@@ -4,17 +4,26 @@ mod debug;
 mod error;
 mod isochrone;
 mod journey;
+#[cfg(all(test, feature = "walk-network"))]
+mod network_walk_tests;
 mod routing;
 mod service;
+#[cfg(test)]
+mod straight_line_isochrone_tests;
 mod utils;
+mod walk;
+#[cfg(feature = "walk-network")]
+mod walk_network;
 
-#[cfg(feature = "hectare")]
-pub use app::run_surface_per_ha;
 pub use app::{
     run_average, run_average_reverse, run_comparison, run_optimal, run_optimal_reverse, run_simple,
     run_simple_reverse, run_worst,
 };
-pub use cli::{Cli, Mode};
+#[cfg(feature = "hectare")]
+pub use app::{run_surface_per_ha, run_surface_per_ha_reverse};
+#[cfg(feature = "hectare")]
+pub use cli::HectareRoutingArgs;
+pub use cli::{Cli, Mode, WalkNetworkArgs};
 pub use debug::run_debug;
 pub use error::RResult;
 pub use isochrone::externals::{ExcludedPolygons, LAKES_GEOJSON_URLS};
@@ -23,22 +32,48 @@ pub use isochrone::{
     compute_isochrones_reverse, compute_optimal_isochrones_reverse,
 };
 #[cfg(feature = "hectare")]
-pub use isochrone::{IsochroneHectareArgs, externals::HectareData};
+pub use isochrone::{
+    IsochroneHectareArgs,
+    externals::{HectareData, HectareJobsRecord, load_hectare_jobs},
+};
 pub use journey::{JourneyArgs, ReverseJourneyArgs};
 pub use routing::{Route, plan_journey, plan_journey_reverse, plan_shortest_journey};
 pub use service::run_service;
+#[cfg(feature = "walk-network")]
+pub use walk::{DEFAULT_MAX_OFFROAD_DISTANCE_M, NetworkWalk};
+pub use walk::{DEFAULT_MAX_START_WALK_MINUTES, WalkModel};
+#[cfg(feature = "walk-network")]
+pub use walk_network::{DEFAULT_WALK_NETWORK_REACH_MINUTES, SWITZERLAND_PBF_URL, WalkNetwork};
+
+/// The 2025 timetable, loaded once and shared by every test that needs it. Each copy takes
+/// several GB, more than CI runners can hold if every test module loads its own.
+#[cfg(test)]
+async fn shared_hrdf_2025() -> std::sync::Arc<hrdf_parser::Hrdf> {
+    static HRDF: tokio::sync::OnceCell<std::sync::Arc<hrdf_parser::Hrdf>> =
+        tokio::sync::OnceCell::const_new();
+    HRDF.get_or_init(|| async {
+        std::sync::Arc::new(
+            hrdf_parser::Hrdf::try_from_year(2025, false, None)
+                .await
+                .unwrap(),
+        )
+    })
+    .await
+    .clone()
+}
 
 #[cfg(test)]
 mod tests {
     use std::{env, error::Error, fs::read_to_string, time::Instant};
 
     use crate::{
-        ExcludedPolygons, HectareData, LAKES_GEOJSON_URLS,
+        ExcludedPolygons, LAKES_GEOJSON_URLS,
         isochrone::unique_coordinates_from_routes,
         routing::{
             compute_routes_from_origin, find_origin_stops_within_time_limit,
             find_reachable_stops_within_time_limit, plan_shortest_journey_with_reverse,
         },
+        shared_hrdf_2025,
         utils::create_date_time,
     };
     use chrono::{Duration, NaiveDateTime, TimeDelta, Timelike};
@@ -151,18 +186,6 @@ mod tests {
         (8572453, 8591998),
         (8500236, 8511236),
     ];
-
-    static SHARED_HRDF_2025: tokio::sync::OnceCell<std::sync::Arc<Hrdf>> =
-        tokio::sync::OnceCell::const_new();
-
-    async fn shared_hrdf_2025() -> std::sync::Arc<Hrdf> {
-        SHARED_HRDF_2025
-            .get_or_init(|| async {
-                std::sync::Arc::new(Hrdf::try_from_year(2025, false, None).await.unwrap())
-            })
-            .await
-            .clone()
-    }
 
     #[test(tokio::test)]
     #[ignore = "requires downloading external HRDF data"]
@@ -278,14 +301,11 @@ mod tests {
         let failed_comparison = ref_trips
             .into_iter()
             .zip(hrdf_trips)
-            .filter_map(|(rt, ht)| {
-                if let Some(ht) = ht
-                    && !rt.approx_equal(&ht, 0.1)
-                {
-                    Some((Some(rt), Some(ht)))
-                } else {
-                    None
-                }
+            .filter_map(|(rt, ht)| match ht {
+                // OJP found a route but the engine did not
+                None => Some((Some(rt), None)),
+                Some(ht) if !rt.approx_equal(&ht, 0.1) => Some((Some(rt), Some(ht))),
+                Some(_) => None,
             })
             .collect::<Vec<_>>();
 
@@ -401,14 +421,11 @@ mod tests {
         let failed_comparison = ref_trips
             .into_iter()
             .zip(hrdf_trips)
-            .filter_map(|(rt, ht)| {
-                if let Some(ht) = ht
-                    && !rt.approx_equal(&ht, 0.1)
-                {
-                    Some((Some(rt), Some(ht)))
-                } else {
-                    None
-                }
+            .filter_map(|(rt, ht)| match ht {
+                // OJP found a route but the engine did not
+                None => Some((Some(rt), None)),
+                Some(ht) if !rt.approx_equal(&ht, 0.1) => Some((Some(rt), Some(ht))),
+                Some(_) => None,
             })
             .collect::<Vec<_>>();
 
@@ -481,11 +498,14 @@ mod tests {
                 .unwrap();
             let routes = compute_routes_from_origin(
                 hrdf,
+                &crate::WalkModel::StraightLine,
                 coordinates.latitude().unwrap(),
                 coordinates.longitude().unwrap(),
                 departure_at,
                 Duration::minutes(time_limit),
                 1,
+                // From the stop itself only.
+                Duration::zero(),
                 1,
                 max_num_explorable_connections,
                 false,
@@ -535,14 +555,44 @@ mod tests {
             started.elapsed()
         );
         for f in failures.iter() {
-            if let (Some(ojp_trip), Some(hrdf_trip)) = f {
+            if let (Some(ojp_trip), hrdf_trip) = f {
                 eprintln!(
                     "{} - {}",
                     ojp_trip.departure_id().expect("failed to get departure_id"),
                     ojp_trip.arrival_id().expect("failed to get arrival_id")
                 );
                 eprintln!("OJP: \n{ojp_trip}");
-                eprintln!("HRDF: \n{hrdf_trip}");
+                match hrdf_trip {
+                    Some(hrdf_trip) => eprintln!("HRDF: \n{hrdf_trip}"),
+                    None => eprintln!("HRDF: no route found"),
+                }
+            }
+        }
+        assert!(failures.is_empty());
+    }
+
+    #[test(tokio::test)]
+    #[ignore = "requires downloading external HRDF data"]
+    async fn test_journeys_reverse() {
+        let hrdf = shared_hrdf_2025().await;
+        let started = Instant::now();
+        let failures = test_paths_validity_reverse(&hrdf, &IDS).await.unwrap();
+        log::info!(
+            "Time elapsed for all the reverse HRDF tests: {:?}",
+            started.elapsed()
+        );
+        for f in failures.iter() {
+            if let (Some(ojp_trip), hrdf_trip) = f {
+                eprintln!(
+                    "{} - {}",
+                    ojp_trip.departure_id().expect("failed to get departure_id"),
+                    ojp_trip.arrival_id().expect("failed to get arrival_id")
+                );
+                eprintln!("OJP: \n{ojp_trip}");
+                match hrdf_trip {
+                    Some(hrdf_trip) => eprintln!("HRDF (reverse): \n{hrdf_trip}"),
+                    None => eprintln!("HRDF (reverse): no route found"),
+                }
             }
         }
         assert!(failures.is_empty());
@@ -634,11 +684,13 @@ mod tests {
         std::thread::spawn(move || {
             let routes = compute_routes_from_origin(
                 &hrdf_thread,
+                &crate::WalkModel::StraightLine,
                 47.42233030307928,
                 7.5698344995492715,
                 departure_at,
                 Duration::minutes(60),
                 5,
+                Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
                 1,
                 10,
                 false,
@@ -676,8 +728,76 @@ mod tests {
 
     #[test(tokio::test)]
     #[cfg(feature = "hectare")]
+    #[ignore = "requires external HRDF data"]
+    async fn test_hectare_reverse_matches_reverse_optimal() {
+        use crate::{
+            HectareJobsRecord, HectareRoutingArgs, IsochroneDisplayMode, ReverseIsochroneArgs,
+            compute_optimal_isochrones_reverse, run_surface_per_ha_reverse,
+        };
+
+        let arrival_at = create_date_time(2025, 6, 17, 8, 0);
+        let hrdf = shared_hrdf_2025().await;
+        let polygons = ExcludedPolygons::try_new(&LAKES_GEOJSON_URLS, false, None)
+            .await
+            .unwrap();
+        let (latitude, longitude) = crate::isochrone::utils::lv95_to_wgs84(2600000.0, 1199700.0);
+        let record = HectareJobsRecord {
+            reli: 60001997,
+            latitude,
+            longitude,
+            jobs: 12,
+            area: None,
+        };
+        let routing = HectareRoutingArgs {
+            time_limit: 15,
+            max_num_explorable_connections: 2,
+            num_starting_points: 2,
+            max_start_walk: crate::DEFAULT_MAX_START_WALK_MINUTES,
+            verbose: false,
+        };
+        let delta_time = Duration::minutes(2);
+        let records = run_surface_per_ha_reverse(
+            &hrdf,
+            &polygons,
+            &crate::WalkModel::StraightLine,
+            vec![record],
+            arrival_at,
+            &routing,
+            delta_time,
+            2,
+        );
+        let time_limit = Duration::minutes(15);
+        let expected = compute_optimal_isochrones_reverse(
+            &hrdf,
+            &polygons,
+            &crate::WalkModel::StraightLine,
+            ReverseIsochroneArgs {
+                latitude,
+                longitude,
+                arrival_at,
+                time_limit,
+                interval: time_limit,
+                max_num_explorable_connections: 2,
+                num_starting_points: 2,
+                max_start_walk: Duration::minutes(crate::DEFAULT_MAX_START_WALK_MINUTES),
+                verbose: false,
+            },
+            delta_time,
+            IsochroneDisplayMode::Circles,
+            1,
+        )
+        .compute_max_area();
+        assert!(expected > 0.0);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].jobs, 12);
+        assert!((records[0].area.unwrap() - expected).abs() < 0.01);
+    }
+
+    #[test(tokio::test)]
+    #[cfg(feature = "hectare")]
     #[ignore = "requires downloading external hectare data"]
     async fn test_real_hectare_data_cache() {
+        use crate::HectareData;
         use std::env;
 
         let url = "https://dam-api.bfs.admin.ch/hub/api/dam/assets/32686751/master";
