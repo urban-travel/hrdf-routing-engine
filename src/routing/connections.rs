@@ -534,16 +534,16 @@ fn has_through_service(
     journey_2_admin: &str,
     stop_id: i32,
 ) -> bool {
-    let through_service_bitfield = data_storage
-        .bit_field_id_for_through_service_by_journey_id_stop_id()
+    let through_service_bitfields = data_storage
+        .bit_field_ids_for_through_service_by_journey_id_stop_id()
         .get(&(
             (journey_1_legacy_id, journey_1_admin.to_string()),
             (journey_2_legacy_id, journey_2_admin.to_string()),
             stop_id,
         ));
-    through_service_bitfield.is_some_and(|bf| {
+    through_service_bitfields.is_some_and(|bfs| {
         let bit_fields_2 = data_storage.bit_fields_by_day().get(&date).unwrap();
-        bit_fields_2.contains(bf)
+        bfs.iter().any(|bf| bit_fields_2.contains(bf))
     })
 }
 
