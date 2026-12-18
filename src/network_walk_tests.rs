@@ -9,7 +9,7 @@ use crate::{
     DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, IsochroneArgs,
     IsochroneDisplayMode, NetworkWalk, SWITZERLAND_PBF_URL, WalkModel, WalkNetwork,
     isochrone::{compute_isochrones, utils::wgs84_to_lv95},
-    routing::compute_routes_from_origin,
+    routing::{Route, compute_routes_from_origin},
     shared_hrdf_2025,
     utils::create_date_time,
 };
@@ -43,6 +43,8 @@ fn lv95(latitude: f64, longitude: f64) -> Coordinates {
 
 const BERN: (f64, f64) = (46.948, 7.439);
 const GENEVA: (f64, f64) = (46.20956654, 6.13536);
+/// A mountain village with few stops within a short walk.
+const EVOLENE: (f64, f64) = (46.1125, 7.4945);
 
 fn bern_args(time_limit: Duration) -> IsochroneArgs {
     IsochroneArgs {
@@ -249,4 +251,124 @@ async fn every_stop_within_a_short_walk_is_a_starting_stop_in_both_walk_models()
                 .all(|(_, walk)| *walk <= max_start_walk)
         );
     }
+}
+
+/// The earliest route reaching each stop, by stop id, with its duration since `departure_at`.
+fn earliest_route_by_stop(
+    routes: &[Route],
+    departure_at: chrono::NaiveDateTime,
+) -> rustc_hash::FxHashMap<i32, (Duration, &Route)> {
+    let mut earliest = rustc_hash::FxHashMap::default();
+    for route in routes {
+        let stop_id = route.sections().last().unwrap().arrival_stop_id();
+        let duration = route.arrival_at() - departure_at;
+        let entry = earliest.entry(stop_id).or_insert((duration, route));
+        if duration < entry.0 {
+            *entry = (duration, route);
+        }
+    }
+    earliest
+}
+
+/// The sections of a route, one per line, for failure reports.
+fn describe(route: &Route, data_storage: &hrdf_parser::DataStorage) -> String {
+    route
+        .sections()
+        .iter()
+        .map(|section| {
+            let time = |t: Option<chrono::NaiveDateTime>| {
+                t.map_or("?".to_string(), |t| t.format("%H:%M:%S").to_string())
+            };
+            format!(
+                "    {} {} -> {} {} ({})",
+                time(section.departure_at()),
+                section.departure_stop_name(data_storage),
+                time(section.arrival_at()),
+                section.arrival_stop_name(data_storage),
+                if section.is_walking_trip() {
+                    "walk".to_string()
+                } else {
+                    format!("{:?}", section.transport())
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test_log::test(tokio::test)]
+#[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
+async fn straight_line_routes_reach_every_stop_no_later_than_network_routes() {
+    let hrdf = shared_hrdf_2025().await;
+    let data_storage = hrdf.data_storage();
+    let walk = network_walk().await;
+    let departure_at = create_date_time(2025, 6, 17, 8, 0);
+
+    let mut later = Vec::new();
+    for (name, (latitude, longitude)) in [("Bern", BERN), ("Genève", GENEVA), ("Evolène", EVOLENE)]
+    {
+        for time_limit in [Duration::minutes(30), Duration::minutes(60)] {
+            // Every stop that can be walked to is a starting stop in both models: with the
+            // closest ones only, the network could start from a stop the straight line leaves out.
+            let routes = |walk: &WalkModel| {
+                let started = Instant::now();
+                let routes = compute_routes_from_origin(
+                    &hrdf,
+                    walk,
+                    latitude,
+                    longitude,
+                    departure_at,
+                    time_limit,
+                    0,
+                    time_limit,
+                    0,
+                    10,
+                    false,
+                );
+                (routes, started.elapsed())
+            };
+            let (straight_routes, straight_time) = routes(&WalkModel::StraightLine);
+            let (network_routes, network_time) = routes(&walk);
+            let straight = earliest_route_by_stop(&straight_routes, departure_at);
+            let along_network = earliest_route_by_stop(&network_routes, departure_at);
+            let num_starting_stops = |walk: &WalkModel| {
+                walk.starting_stops(data_storage, latitude, longitude, time_limit, 0, time_limit)
+                    .len()
+            };
+            log::info!(
+                "{name}, {} min: from {} starting stops, {} stops reached in a straight line ({straight_time:.2?}); from {}, {} along the network ({network_time:.2?})",
+                time_limit.num_minutes(),
+                num_starting_stops(&WalkModel::StraightLine),
+                straight.len(),
+                num_starting_stops(&walk),
+                along_network.len()
+            );
+
+            for (stop_id, (network_duration, network_route)) in &along_network {
+                let straight_duration = straight.get(stop_id).map(|(d, _)| *d);
+                if straight_duration.is_some_and(|d| d <= *network_duration) {
+                    continue;
+                }
+                let straight_route = straight
+                    .get(stop_id)
+                    .map_or("    not reached".to_string(), |(_, r)| {
+                        describe(r, data_storage)
+                    });
+                later.push(format!(
+                    "{name}, {} min, stop {stop_id}: along the network in {network_duration}, in a straight line in {straight_duration:?}\n  along the network:\n{}\n  in a straight line:\n{straight_route}",
+                    time_limit.num_minutes(),
+                    describe(network_route, data_storage),
+                ));
+            }
+        }
+    }
+
+    for report in &later {
+        log::warn!("{report}");
+    }
+    assert!(
+        later.is_empty(),
+        "{} stops reached later (or not at all) in a straight line than along the network",
+        later.len()
+    );
 }
