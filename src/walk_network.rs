@@ -383,11 +383,25 @@ pub(crate) fn path_network(points: &[Coordinates]) -> WalkNetwork {
         .enumerate()
         .map(|(i, &c)| (i as i64, c))
         .collect();
-    let ways = [osm::FootWay {
-        nodes: (0..points.len() as i64).collect(),
-        speed_factor: 1.0,
-    }];
-    WalkNetwork::from_graph(WalkGraph::build(&ways, &coordinates, 1))
+    ways_network(&coordinates, &[((0..points.len() as i64).collect(), 1.0)])
+}
+
+/// A network made of ways (node ids, speed factor) through the given nodes (LV95), for tests.
+/// As in an OSM extract, ways sharing a node are connected there, and nodes missing from
+/// `coordinates` split the ways.
+#[cfg(test)]
+pub(crate) fn ways_network(
+    coordinates: &rustc_hash::FxHashMap<i64, Coordinates>,
+    ways: &[(Vec<i64>, f64)],
+) -> WalkNetwork {
+    let ways: Vec<_> = ways
+        .iter()
+        .map(|(nodes, speed_factor)| osm::FootWay {
+            nodes: nodes.clone(),
+            speed_factor: *speed_factor,
+        })
+        .collect();
+    WalkNetwork::from_graph(WalkGraph::build(&ways, coordinates, 1))
 }
 
 /// Geofabrik's index of its extracts (downloaded once to the cache directory).

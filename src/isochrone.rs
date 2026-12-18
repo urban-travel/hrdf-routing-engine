@@ -1,4 +1,4 @@
-mod circles;
+pub(crate) mod circles;
 pub(crate) mod constants;
 pub(crate) mod contour_line;
 pub(crate) mod externals;
