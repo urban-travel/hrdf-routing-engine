@@ -1,6 +1,6 @@
 [package]
 name = "hrdf-routing-engine"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 description = "Public transport routing engine based on Swiss HRDF data."
 repository = "https://github.com/urban-travel/hrdf-routing-engine"
@@ -60,7 +60,7 @@ test-log = { version = "0.2.21", features = ["trace"] }
 
 [features]
 default = ["hectare", "svg"]
-hectare = ["dep:csv", "dep:zip", "dep:tempfile"]
+hectare = ["dep:csv", "dep:tempfile", "dep:zip"]
 svg = ["dep:svg"]
 walk-network = ["dep:osmpbf", "dep:protobuf-parse", "kd-tree/serde"]
 

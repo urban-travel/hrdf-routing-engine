@@ -129,7 +129,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Mode::Serve { address, ports } => {
             let hrdf_2026 =
-                Hrdf::try_from_year(2026, cli.force_rebuild, cli.cache_prefix.clone()).await?;
+                Hrdf::try_from_year(2027, cli.force_rebuild, cli.cache_prefix.clone()).await?;
             let walk =
                 walk_model(&cli.walk, cli.force_rebuild, &cli.cache_prefix, &hrdf_2026).await?;
             let ahrdf = Arc::new(hrdf_2026);
