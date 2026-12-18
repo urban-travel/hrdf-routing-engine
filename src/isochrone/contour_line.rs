@@ -22,8 +22,9 @@ pub fn create_grid(
         &[GridPoints {
             points: data,
             search_radius,
+            detour: 1.0,
         }],
-        |_| 0,
+        |_| vec![(0, Duration::zero())],
         bounding_box,
         time_limit,
         dx,
@@ -31,18 +32,21 @@ pub fn create_grid(
     )
 }
 
-/// Points from which the time of a grid cell is computed: the earliest arrival, walking in a
-/// straight line from any of the points within `search_radius` of the cell.
+/// Points from which the time of a grid cell is computed: the earliest arrival, walking from any
+/// of the points within `search_radius` of the cell. The walk is `detour` times as long as the
+/// straight line.
 #[derive(Debug, Clone, Copy)]
 pub struct GridPoints<'a> {
     pub points: &'a [(Coordinates, Duration)],
     pub search_radius: f64,
+    pub detour: f64,
 }
 
-/// Like [`create_grid`], but the time of each cell comes from the points `sources[source_of(cell)]`.
+/// Like [`create_grid`], but the time of each cell is the earliest from the points of the
+/// sources `sources_of(cell)`, each given with an extra time added to its walks.
 pub fn create_mixed_grid(
     sources: &[GridPoints],
-    source_of: impl Fn(Coordinates) -> usize + Sync,
+    sources_of: impl Fn(Coordinates) -> Vec<(usize, Duration)> + Sync,
     bounding_box: ((f64, f64), (f64, f64)),
     time_limit: Duration,
     dx: f64,
@@ -88,31 +92,31 @@ pub fn create_mixed_grid(
                 let x = bounding_box.0.0 + dx * x as f64;
 
                 let coord = Coordinates::new(CoordinateSystem::LV95, x, y);
-                let source = source_of(coord);
+                let position = [
+                    coord.easting().expect("Wrong coordinate system"),
+                    coord.northing().expect("Wrong coordinate system"),
+                ];
 
-                let points = trees[source].within_radius(
-                    &[
-                        coord.easting().expect("Wrong coordinate system"),
-                        coord.northing().expect("Wrong coordinate system"),
-                    ],
-                    sources[source].search_radius,
-                );
+                let duration = sources_of(coord)
+                    .into_iter()
+                    .flat_map(|(source, extra)| {
+                        let detour = sources[source].detour;
+                        trees[source]
+                            .within_radius(&position, sources[source].search_radius)
+                            .into_iter()
+                            .map(move |point| {
+                                let distance = distance_between_2_points(coord, point.coord());
 
-                if points.is_empty() {
-                    result.push((coord, time_limit * 2));
-                    continue;
-                }
-
-                let duration = points
-                    .iter()
-                    .map(|point| {
-                        let distance = distance_between_2_points(coord, point.coord());
-
-                        point.duration()
-                            + distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR)
+                                point.duration()
+                                    + extra
+                                    + distance_to_time(
+                                        distance * detour,
+                                        WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
+                                    )
+                            })
                     })
                     .min()
-                    .unwrap();
+                    .unwrap_or(time_limit * 2);
 
                 result.push((coord, duration));
             }

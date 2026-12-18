@@ -122,6 +122,38 @@ impl CoverageArea {
         ))
     }
 
+    /// Whether a point is outside the area, or in one of its cells next to a cell outside it:
+    /// where a walk along the network can leave the area.
+    pub fn is_at_edge(&self, coordinates: Coordinates) -> bool {
+        let (x, y) = cell_of(
+            coordinates.easting().unwrap(),
+            coordinates.northing().unwrap(),
+        );
+        (-1..=1).any(|i| (-1..=1).any(|j| !self.cells.contains(&(x + i, y + j))))
+    }
+
+    /// How deep in meters a point is inside the area: its distance to the nearest cell outside
+    /// it, if less than a cell (`None` deeper, and 0 outside the area).
+    pub fn depth(&self, coordinates: Coordinates) -> Option<f64> {
+        let (e, n) = (
+            coordinates.easting().unwrap(),
+            coordinates.northing().unwrap(),
+        );
+        let (x, y) = cell_of(e, n);
+        // Cells farther than the 3 x 3 around the point's cell are at least a cell away.
+        (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (x + i, y + j)))
+            .filter(|cell| !self.cells.contains(cell))
+            .map(|(cx, cy)| {
+                let (x0, y0) = (cx as f64 * CELL_M, cy as f64 * CELL_M);
+                let dx = (x0 - e).max(e - (x0 + CELL_M)).max(0.0);
+                let dy = (y0 - n).max(n - (y0 + CELL_M)).max(0.0);
+                dx.hypot(dy)
+            })
+            .min_by(f64::total_cmp)
+            .filter(|&depth| depth < CELL_M)
+    }
+
     pub fn area_km2(&self) -> f64 {
         self.cells.len() as f64 * CELL_M * CELL_M / 1e6
     }
@@ -293,6 +325,35 @@ mod tests {
         assert!(area.contains(at(2_600_500.0, 1_200_500.0)));
         assert!(area.contains(at(2_601_700.0, 1_200_500.0)));
         assert!(!area.contains(at(2_603_500.0, 1_200_500.0)));
+    }
+
+    #[test]
+    fn the_edge_is_the_outside_and_the_cells_next_to_it() {
+        // 5 x 5 cells: the inner 3 x 3 have covered cells all around them, the outer ring does not.
+        let area = CoverageArea::of_points((0..5).flat_map(|x| {
+            (0..5).map(move |y| at(500.0 + 1000.0 * x as f64, 500.0 + 1000.0 * y as f64))
+        }));
+        assert!(!area.is_at_edge(at(2500.0, 2500.0)));
+        assert!(!area.is_at_edge(at(1500.0, 3500.0)));
+        assert!(area.is_at_edge(at(500.0, 2500.0)));
+        assert!(area.is_at_edge(at(4500.0, 4500.0)));
+        assert!(area.is_at_edge(at(5500.0, 2500.0)));
+    }
+
+    #[test]
+    fn the_depth_is_the_distance_to_the_nearest_cell_outside() {
+        // Cells (0, 0) and (1, 0) only.
+        let area = CoverageArea::of_points([at(500.0, 500.0), at(1500.0, 500.0)]);
+        assert_eq!(area.depth(at(2500.0, 500.0)), Some(0.0));
+        assert_eq!(area.depth(at(1000.0, 300.0)), Some(300.0));
+        assert_eq!(area.depth(at(1000.0, 500.0)), Some(500.0));
+        // Inside a large area, a cell or more from its edge.
+        let large = CoverageArea::of_points((0..5).flat_map(|x| {
+            (0..5).map(move |y| at(500.0 + 1000.0 * x as f64, 500.0 + 1000.0 * y as f64))
+        }));
+        assert_eq!(large.depth(at(2500.0, 2500.0)), None);
+        assert!((large.depth(at(200.0, 2500.0)).unwrap() - 200.0).abs() < 1e-9);
+        assert_eq!(large.depth(at(1200.0, 2500.0)), None);
     }
 
     #[test]
