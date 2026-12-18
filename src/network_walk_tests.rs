@@ -1,17 +1,20 @@
 use std::{sync::Arc, time::Instant};
 
 use chrono::Duration;
-use geo::MultiPolygon;
 use hrdf_parser::{CoordinateSystem, Coordinates, Model};
 use tokio::sync::OnceCell;
 
 use crate::{
-    DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, IsochroneArgs,
-    IsochroneDisplayMode, NetworkWalk, SWITZERLAND_PBF_URL, WalkModel, WalkNetwork,
-    isochrone::{compute_isochrones, utils::wgs84_to_lv95},
-    routing::{Route, compute_routes_from_origin},
+    DEFAULT_MAX_OFFROAD_DISTANCE_M, DEFAULT_MAX_START_WALK_MINUTES, IsochroneArgs, NetworkWalk,
+    SWITZERLAND_PBF_URL, WalkModel, WalkNetwork,
+    isochrone::{
+        unique_coordinates_from_routes, unique_coordinates_from_routes_reverse,
+        utils::wgs84_to_lv95,
+    },
+    routing::{Route, compute_routes_from_origin, compute_routes_to_destination},
     shared_hrdf_2025,
     utils::create_date_time,
+    walk::network_vs_straight_line::GridsOnSameCells,
 };
 
 static NETWORK: OnceCell<Arc<WalkNetwork>> = OnceCell::const_new();
@@ -45,6 +48,29 @@ const BERN: (f64, f64) = (46.948, 7.439);
 const GENEVA: (f64, f64) = (46.20956654, 6.13536);
 /// A mountain village with few stops within a short walk.
 const EVOLENE: (f64, f64) = (46.1125, 7.4945);
+const ORIGINS: [(&str, (f64, f64)); 3] = [("Bern", BERN), ("Genève", GENEVA), ("Evolène", EVOLENE)];
+const TIME_LIMITS_MINUTES: [i64; 2] = [30, 60];
+
+/// Routes from (or, in `reverse`, to) the point, departing (arriving) at `at`, starting (ending)
+/// at every stop within walking distance in the time limit. With the closest stops only, the
+/// network could start from a stop that the straight line leaves out.
+fn routes_from_every_walkable_stop(
+    hrdf: &hrdf_parser::Hrdf,
+    walk: &WalkModel,
+    (latitude, longitude): (f64, f64),
+    at: chrono::NaiveDateTime,
+    time_limit: Duration,
+    reverse: bool,
+) -> Vec<Route> {
+    let compute = if reverse {
+        compute_routes_to_destination
+    } else {
+        compute_routes_from_origin
+    };
+    compute(
+        hrdf, walk, latitude, longitude, at, time_limit, 0, time_limit, 0, 10, false,
+    )
+}
 
 fn bern_args(time_limit: Duration) -> IsochroneArgs {
     IsochroneArgs {
@@ -161,61 +187,6 @@ async fn network_routes_may_start_and_end_with_a_footpath() {
 
 #[test_log::test(tokio::test)]
 #[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
-async fn network_isochrones_are_not_larger_than_straight_line_ones() {
-    let hrdf = shared_hrdf_2025().await;
-    let walk = network_walk().await;
-    let no_exclusion = MultiPolygon::new(vec![]);
-
-    for time_limit in [Duration::minutes(30), Duration::minutes(60)] {
-        let started = Instant::now();
-        let straight = compute_isochrones(
-            &hrdf,
-            &no_exclusion,
-            &WalkModel::StraightLine,
-            bern_args(time_limit),
-            IsochroneDisplayMode::ContourLine,
-            0,
-        );
-        let straight_time = started.elapsed();
-
-        let started = Instant::now();
-        let along_network = compute_isochrones(
-            &hrdf,
-            &no_exclusion,
-            &walk,
-            bern_args(time_limit),
-            IsochroneDisplayMode::Circles, // replaced by contour lines along the network
-            0,
-        );
-        let network_time = started.elapsed();
-
-        let straight_areas = straight.compute_areas();
-        let network_areas = along_network.compute_areas();
-        log::info!(
-            "{} min: straight line {straight_time:.2?}, along the network {network_time:.2?}",
-            time_limit.num_minutes()
-        );
-        for (band, (s, n)) in straight_areas.iter().zip(&network_areas).enumerate() {
-            log::info!(
-                "  band {}: straight line {:.2} km², along the network {:.2} km² ({:.0}%)",
-                band,
-                s / 1e6,
-                n / 1e6,
-                100.0 * n / s
-            );
-            assert!(*n > 0.0, "band {band} is empty along the network");
-            // The starting stops may differ slightly between the two models, and the grid is
-            // aligned differently, so allow a small margin.
-            assert!(
-                *n <= s * 1.05,
-                "band {band}: {n} m² along the network > {s} m² in a straight line"
-            );
-        }
-    }
-}
-
-#[test_log::test(tokio::test)]
-#[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
 async fn every_stop_within_a_short_walk_is_a_starting_stop_in_both_walk_models() {
     let hrdf = shared_hrdf_2025().await;
     let num_starting_points = 5;
@@ -305,24 +276,16 @@ async fn straight_line_routes_reach_every_stop_no_later_than_network_routes() {
     let departure_at = create_date_time(2025, 6, 17, 8, 0);
 
     let mut later = Vec::new();
-    for (name, (latitude, longitude)) in [("Bern", BERN), ("Genève", GENEVA), ("Evolène", EVOLENE)]
-    {
-        for time_limit in [Duration::minutes(30), Duration::minutes(60)] {
-            // Every stop that can be walked to is a starting stop in both models: with the
-            // closest ones only, the network could start from a stop the straight line leaves out.
+    for (name, origin @ (latitude, longitude)) in ORIGINS {
+        for time_limit in TIME_LIMITS_MINUTES.map(Duration::minutes) {
             let routes = |walk: &WalkModel| {
                 let started = Instant::now();
-                let routes = compute_routes_from_origin(
+                let routes = routes_from_every_walkable_stop(
                     &hrdf,
                     walk,
-                    latitude,
-                    longitude,
+                    origin,
                     departure_at,
                     time_limit,
-                    0,
-                    time_limit,
-                    0,
-                    10,
                     false,
                 );
                 (routes, started.elapsed())
@@ -371,4 +334,91 @@ async fn straight_line_routes_reach_every_stop_no_later_than_network_routes() {
         "{} stops reached later (or not at all) in a straight line than along the network",
         later.len()
     );
+}
+
+/// Compares the isochrones walked along the network and in a straight line from (or, in
+/// `reverse`, to) each origin, band by band, and returns the failed checks.
+async fn network_isochrone_failures(reverse: bool) -> Vec<String> {
+    let hrdf = shared_hrdf_2025().await;
+    let walk = network_walk().await;
+    let at = create_date_time(2025, 6, 17, if reverse { 9 } else { 8 }, 0);
+    let reached = |routes: &[Route]| {
+        if reverse {
+            unique_coordinates_from_routes_reverse(routes, at)
+        } else {
+            unique_coordinates_from_routes(routes, at)
+        }
+    };
+
+    let mut failures = Vec::new();
+    for (name, origin) in ORIGINS {
+        for time_limit in TIME_LIMITS_MINUTES.map(Duration::minutes) {
+            let routes = |walk| {
+                routes_from_every_walkable_stop(&hrdf, walk, origin, at, time_limit, reverse)
+            };
+            let grids = GridsOnSameCells::new(
+                &walk,
+                reached(&routes(&walk)),
+                reached(&routes(&WalkModel::StraightLine)),
+                time_limit,
+            );
+            let case = format!("{name}, {} min", time_limit.num_minutes());
+
+            let earlier = grids.cells_reached_earlier_along_network();
+            if !earlier.is_empty() {
+                failures.push(format!(
+                    "{case}: {} cells reached earlier along the network (cell, network, straight line), e.g. {:?}",
+                    earlier.len(),
+                    &earlier[..earlier.len().min(5)]
+                ));
+            }
+            for band in (10..=time_limit.num_minutes())
+                .step_by(10)
+                .map(Duration::minutes)
+            {
+                let (network, straight_line) = grids.band_areas(band);
+                log::info!(
+                    "{case}, band {} min: {:.2} km² along the network, {:.2} km² in a straight line ({:.0}%)",
+                    band.num_minutes(),
+                    network / 1e6,
+                    straight_line / 1e6,
+                    100.0 * network / straight_line
+                );
+                let outside = grids.network_band_area_outside_straight_line(band);
+                if outside >= 1.0 {
+                    failures.push(format!(
+                        "{case}, band {} min: {outside:.0} m² along the network outside the straight line",
+                        band.num_minutes()
+                    ));
+                }
+                let outside = grids.network_cells_outside_circles(band);
+                if !outside.is_empty() {
+                    failures.push(format!(
+                        "{case}, band {} min: {} cells reached along the network outside the circles, e.g. {:?}",
+                        band.num_minutes(),
+                        outside.len(),
+                        &outside[..outside.len().min(5)]
+                    ));
+                }
+            }
+        }
+    }
+    for failure in &failures {
+        log::warn!("{failure}");
+    }
+    failures
+}
+
+#[test_log::test(tokio::test)]
+#[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
+async fn network_isochrones_lie_inside_straight_line_ones() {
+    let failures = network_isochrone_failures(false).await;
+    assert!(failures.is_empty(), "{} failed checks", failures.len());
+}
+
+#[test_log::test(tokio::test)]
+#[ignore = "requires downloading external HRDF data and the OSM extract of Switzerland"]
+async fn network_reverse_isochrones_lie_inside_straight_line_ones() {
+    let failures = network_isochrone_failures(true).await;
+    assert!(failures.is_empty(), "{} failed checks", failures.len());
 }
