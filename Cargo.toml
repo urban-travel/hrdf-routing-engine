@@ -1,6 +1,6 @@
 [package]
 name = "hrdf-routing-engine"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Public transport routing engine based on Swiss HRDF data."
 repository = "https://github.com/urban-travel/hrdf-routing-engine"
@@ -18,7 +18,7 @@ futures = "0.3.34"
 geo = "0.33.1"
 geojson = "1.0.0"
 hex = "0.4.3"
-hrdf-parser = "0.10.0"
+hrdf-parser = "0.11.1"
 kd-tree = "0.6.2"
 log = "0.4.34"
 # For -Zminimal-versions
@@ -47,7 +47,7 @@ tokio = { version = "1.53.1", features = ["rt", "rt-multi-thread"] }
 tower-http = { version = "0.7.1", features = ["cors"] }
 typenum = "1.20.1"
 url = "2.5.8"
-zip = { version = "9.0.5", optional = true }
+zip = { version = "9.9.0", optional = true }
 
 [dev-dependencies]
 chrono = { version = "0.4.45", features = ["serde"] }
