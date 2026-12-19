@@ -76,7 +76,7 @@ impl IsochroneMap {
         )
     }
 
-    /// Computes the area of the higher isochrone
+    /// Computes the area of the largest isochrone
     pub fn compute_max_area(&self) -> f64 {
         self.compute_areas().iter().fold(
             f64::MIN,
@@ -246,8 +246,7 @@ impl Isochrone {
         }
     }
 
-    /// Transforms the isochrone polygons into geo::MultiPolygons to be able to use various
-    /// functionalities of the crate. The polygons are in lv95 coordinates
+    /// The isochrone polygons, in WGS84.
     pub fn polygons(&self) -> &MultiPolygon {
         &self.polygons
     }

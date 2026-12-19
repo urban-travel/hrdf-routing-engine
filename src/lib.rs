@@ -88,7 +88,6 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
-    // Note this useful idiom: importing names from outer (for mod tests) scope.
     use serde::{Deserialize, Serialize};
 
     fn get_json_values<F>(
@@ -546,7 +545,6 @@ mod tests {
     #[test(tokio::test)]
     #[ignore = "requires downloading external HRDF data"]
     async fn test_journeys() {
-        // First build hrdf file
         let hrdf = shared_hrdf_2025().await;
         let started = Instant::now();
         let failures = test_paths_validity(&hrdf, &IDS).await.unwrap();
@@ -601,7 +599,6 @@ mod tests {
     #[test(tokio::test)]
     #[ignore = "requires downloading external HRDF data"]
     async fn test_reachables_stops() {
-        // First build hrdf file
         let hrdf = shared_hrdf_2025().await;
         let started = Instant::now();
         test_find_reachable_stops_within_time_limit(&hrdf);
@@ -614,7 +611,6 @@ mod tests {
     #[ignore]
     #[test(tokio::test)]
     async fn test_journeys_consistency() {
-        // First build hrdf file
         let hrdf = shared_hrdf_2025().await;
         let started = Instant::now();
         let failures = test_paths_validity_consistency(&hrdf, &IDS).await.unwrap();
@@ -916,7 +912,6 @@ mod tests {
 
         // Case 4: Trip with Transfers
         // Thun, Schönau (8591921) -> Fribourg, Beaumont (8589143)
-        // Trip from:  to:  departing at: 2025-11-24 15:15:00
         let dep_stop = 8591921;
         let arr_stop = 8589143;
         println!("Testing Forward: Thun, Schönau -> Fribourg, Beaumont @ 15:15");
@@ -924,8 +919,7 @@ mod tests {
         consistency_check(&hrdf, dep_time, dep_stop, arr_stop, 10);
 
         // Case 5: Trip with Transfers
-        // Thun, Schönau (8591921) -> Fribourg, Beaumont (8589143)
-        // Trip from:  to:  departing at: 2025-11-24 15:15:00
+        // Davos Glaris (8509076) -> Biel/Bienne, Place Guisan (8587619)
         let dep_stop = 8509076;
         let arr_stop = 8587619;
         println!("Testing Forward: Davos Glaris -> Biel/Bienne, Place Guisan @ 06:50");

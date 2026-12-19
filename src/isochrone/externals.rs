@@ -46,7 +46,6 @@ fn parse_geojson_file(path: &str) -> RResult<MultiPolygon> {
     let file = File::open(path)?;
     let reader = BufReader::new(file);
 
-    // Parse the GeoJSON file
     let geojson: GeoJson = serde_json::from_reader(reader)?;
 
     let polygons = FeatureCollection::try_from(geojson)?
@@ -63,7 +62,7 @@ fn parse_geojson_file(path: &str) -> RResult<MultiPolygon> {
                             Polygon::new(
                                 exterior
                                     .into_iter()
-                                    // The coordinates are inverted. It's normal
+                                    // GeoJSON stores (longitude, latitude), the polygons here (latitude, longitude).
                                     .map(|coords| (coords[1], coords[0]))
                                     .collect(),
                                 vec![],
@@ -118,8 +117,7 @@ impl ExcludedPolygons {
             for &url in urls {
                 let unique_filename = hex::encode(Sha256::digest(url.as_bytes()));
 
-                // The cache must be built.
-                // If cache loading has failed, the cache must be rebuilt.
+                // Not cached, or the cache is unreadable: build it.
                 let data_path = if is_url(url) {
                     let data_path = env::temp_dir()
                         .join(&unique_filename)
@@ -127,7 +125,6 @@ impl ExcludedPolygons {
                         .to_string();
 
                     if !Path::new(&data_path).exists() {
-                        // The data must be downloaded.
                         log::info!("Downloading GeoJson data to {data_path}...");
                         let response = reqwest::get(url).await?;
                         let mut file = std::fs::File::create(&data_path)?;
@@ -175,10 +172,8 @@ impl PartialEq for HectareData {
 
 #[cfg(feature = "hectare")]
 impl HectareData {
-    /// Loads and parses the data.
-    /// If an URL is provided, the data containing the population per hectare is loaded from the specified URL which is downloaded automatically.
-    /// If a path is provided, it must absolutely point to an valid archive (ZIP file).
-    /// The ZIP archive is automatically decompressed into the temp_dir of the OS folder.
+    /// Loads the population per hectare from the cache, or else from a URL (downloaded first) or
+    /// the path of a ZIP archive, which is decompressed into the OS temp directory.
     pub async fn new(
         url_or_path: &str,
         force_rebuild_cache: bool,
@@ -192,22 +187,17 @@ impl HectareData {
         .replace("//", "/");
 
         let hectare = if Path::new(&cache_path).exists() && !force_rebuild_cache {
-            // Loading from cache.
             log::info!("Loading Hectare data from cache ({cache_path})...");
 
-            // If loading from cache fails, None is returned.
             HectareData::load_from_cache(&cache_path).ok()
         } else {
-            // No loading from cache.
             None
         };
 
         let hectare = if let Some(hectare) = hectare {
-            // The cache has been loaded without error.
             hectare
         } else {
-            // The cache must be built.
-            // If cache loading has failed, the cache must be rebuilt.
+            // Not cached, or the cache is unreadable: build it.
             let compressed_data_path = if is_url(url_or_path) {
                 let compressed_data_path = env::temp_dir()
                     .join(format!("{unique_filename}.zip"))
@@ -216,7 +206,6 @@ impl HectareData {
                     .expect("Could not convert to string.");
 
                 if !Path::new(&compressed_data_path).exists() {
-                    // The data must be downloaded.
                     log::info!("Downloading HECTARE data to {compressed_data_path}...");
                     let response = reqwest::get(url_or_path).await?;
                     let mut file = std::fs::File::create(&compressed_data_path)?;
@@ -236,7 +225,6 @@ impl HectareData {
                 .expect("Could not convert to string.");
 
             if !Path::new(&decompressed_data_path).exists() {
-                // The data must be decompressed.
                 log::info!("Unzipping HECTARE archive into {decompressed_data_path}...");
                 let file = File::open(&compressed_data_path)?;
                 let mut archive = ZipArchive::new(BufReader::new(file))?;
@@ -272,7 +260,6 @@ impl HectareData {
                 let population: u64 = record[5].parse()?;
 
                 let (latitude, longitude) = lv95_to_wgs84(easting, northing);
-                // println!("{latitude}, {longitude}");
                 Ok(HectareRecord {
                     reli,
                     longitude,

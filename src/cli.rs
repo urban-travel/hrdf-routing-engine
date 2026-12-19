@@ -24,7 +24,7 @@ pub struct IsochroneArgsBuilder {
     /// Maximum time of the isochrone in minutes
     #[arg(short, long, default_value_t = 60)]
     time_limit: i64,
-    /// Time interval between two isochrone in minutes
+    /// Time interval between two isochrones in minutes
     #[arg(short, long, default_value_t = 10)]
     interval: i64,
     /// Maximum number of connections
@@ -80,7 +80,7 @@ pub struct JourneyArgsBuilder {
     /// Departure stop id
     #[arg(long, default_value_t = 8587418)]
     departure_stop_id: i32,
-    /// Departure longitude
+    /// Arrival stop id
     #[arg(long, default_value_t = 8595120)]
     arrival_stop_id: i32,
     /// Departure date and time
@@ -217,7 +217,7 @@ pub struct ReverseIsochroneArgsBuilder {
     /// Maximum time of the isochrone in minutes
     #[arg(short, long, default_value_t = 60)]
     time_limit: i64,
-    /// Time interval between two isochrone in minutes
+    /// Time interval between two isochrones in minutes
     #[arg(short, long, default_value_t = 10)]
     interval: i64,
     /// Maximum number of connections
@@ -267,7 +267,7 @@ impl ReverseIsochroneArgsBuilder {
 pub enum Mode {
     /// Serve mode to a given port
     Serve {
-        /// Tpv4 served, defaults to 0.0.0.0
+        /// IPv4 address to listen on
         #[arg(short, long, default_value_t = Ipv4Addr::new(0, 0, 0, 0))]
         address: Ipv4Addr,
 
@@ -297,7 +297,7 @@ pub enum Mode {
         /// Display mode of the isochrones: circles or contour_line
         #[arg(long, default_value_t = IsochroneDisplayMode::Circles)]
         mode: IsochroneDisplayMode,
-        /// The +/- duration on which to compute the average (in minutes)
+        /// The +/- duration in which to find the optimal isochrone (in minutes)
         #[arg(long, default_value_t = 30)]
         delta_time: i64,
     },
@@ -305,7 +305,7 @@ pub enum Mode {
     Optimal {
         #[command(flatten)]
         isochrone_args: IsochroneArgsBuilder,
-        /// The +/- duration on which to compute the average (in minutes)
+        /// The +/- duration in which to find the optimal isochrone (in minutes)
         #[arg(long, default_value_t = 30)]
         delta_time: i64,
         /// Display mode of the isochrones: circles or contour_line
@@ -316,7 +316,7 @@ pub enum Mode {
     Worst {
         #[command(flatten)]
         isochrone_args: IsochroneArgsBuilder,
-        /// The +/- duration on which to compute the average (in minutes)
+        /// The +/- duration in which to find the worst isochrone (in minutes)
         #[arg(long, default_value_t = 30)]
         delta_time: i64,
         /// Display mode of the isochrones: circles or contour_line
@@ -402,13 +402,13 @@ pub enum Mode {
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 pub struct Cli {
-    /// Prefix path for the cache, when absent defaults lo "./"
+    /// Prefix path for the cache, when absent defaults to "./"
     #[arg(short, long)]
     pub cache_prefix: Option<String>,
     /// Force to rebuild the cache
     #[arg(short, long, default_value_t = false)]
     pub force_rebuild: bool,
-    // Maximum number of cores used. If 0 is given all cores are automatically assigned
+    /// Maximum number of cores used, all of them if 0
     #[arg(long, default_value_t = 4)]
     pub num_threads: usize,
     #[command(flatten)]

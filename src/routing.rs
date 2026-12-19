@@ -22,9 +22,8 @@ use core::{compute_routing, compute_routing_reverse, compute_routing_with_cache}
 use chrono::{Duration, NaiveDateTime};
 use models::RoutingAlgorithmArgs;
 
-/// Finds the fastest route from the departure stop to the arrival stop.
-/// It may not be the one which takes the less time since there is no departure
-/// time optimization. The only guaratnee is that it si the route that arrives the earliest.
+/// Finds the route from the departure stop that arrives the earliest at the arrival stop. Its
+/// duration is not minimized: the departure time is not optimized.
 /// The departure date and time must be within the timetable period.
 pub fn plan_journey(
     hrdf: &Hrdf,
@@ -79,8 +78,8 @@ pub fn plan_journey_reverse(
     result
 }
 
-/// Finds the route that takes the least time while arriving the earliest possioble.
-/// It basically moves from the departure stop to the arrival stop.
+/// Like [`plan_shortest_journey`], but finds the latest departure with a reverse search from the
+/// earliest arrival.
 /// The departure date and time must be within the timetable period.
 #[cfg(test)]
 pub fn plan_shortest_journey_with_reverse(
@@ -125,8 +124,7 @@ pub fn plan_shortest_journey_with_reverse(
     Some(route)
 }
 
-/// Finds the route that takes the least time while arriving the earliest possioble.
-/// It basically moves from the departure stop to the arrival stop.
+/// Finds the route that takes the least time while arriving the earliest possible.
 /// The departure date and time must be within the timetable period.
 pub fn plan_shortest_journey(
     hrdf: &Hrdf,
@@ -175,7 +173,7 @@ pub fn plan_shortest_journey(
     Some(route)
 }
 
-/// Finds all stops that can be reached within a time limit from the departured stop.
+/// Finds all stops that can be reached within a time limit from the departure stop.
 /// The departure date and time must be within the timetable period.
 #[allow(dead_code)]
 pub fn find_reachable_stops_within_time_limit(
@@ -216,8 +214,8 @@ pub fn compute_routes_from_origin(
     max_num_explorable_connections: i32,
     verbose: bool,
 ) -> Vec<Route> {
-    // Each starting stop is a separate search, so only the closest stops are used: searching from
-    // every stop reachable on foot would be very slow
+    // Each starting stop is a separate search, so not every stop reachable on foot is used (that
+    // would be very slow): only those within max_start_walk and the closest ones
     let departure_stops = walk.starting_stops(
         hrdf.data_storage(),
         origin_point_latitude,
@@ -260,7 +258,7 @@ pub fn compute_routes_from_origin(
         })
         .collect::<Vec<_>>();
 
-    // A false route is created to represent the point of origin in the results.
+    // A synthetic route representing the point of origin itself.
     let (easting, northing) = wgs84_to_lv95(origin_point_latitude, origin_point_longitude);
     let route = Route::new(
         NaiveDateTime::default(),

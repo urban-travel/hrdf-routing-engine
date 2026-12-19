@@ -37,7 +37,7 @@ use self::utils::wgs84_to_lv95;
 pub struct IsochroneHectareArgs {
     /// Departure date and time
     pub departure_at: NaiveDateTime,
-    /// Maximum time of the isochrone in minutes
+    /// Maximum time of the isochrone
     pub time_limit: Duration,
     /// Maximum number of connections
     pub max_num_explorable_connections: i32,
@@ -175,7 +175,7 @@ pub fn compute_optimal_isochrones(
 }
 
 /// Computes the worst isochrone in [departure_at - delta_time; departure_at + delta_time)
-/// Best is defined by the maximal surface covered by the largest isochrone
+/// Worst is defined by the minimal surface covered by the largest isochrone
 #[allow(clippy::too_many_arguments)]
 pub fn compute_worst_isochrones(
     hrdf: &Hrdf,
@@ -255,7 +255,8 @@ pub fn compute_worst_isochrones(
 }
 
 /// Computes the average isochrone.
-/// The point of origin is used to find the departure stop (the nearest stop).
+/// The walk from the point of origin finds the starting stops: every stop within `max_start_walk`
+/// and the `num_starting_points` closest ones.
 /// The departure date and time must be within the timetable period.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_average_isochrones(
@@ -286,7 +287,6 @@ pub fn compute_average_isochrones(
             delta_time.num_minutes()
         );
     }
-    // If there is no departue stop found we just use the default
     let departure_coord = Coordinates::new(CoordinateSystem::WGS84, longitude, latitude);
 
     let (easting, northing) = wgs84_to_lv95(latitude, longitude);
@@ -402,7 +402,8 @@ pub fn compute_average_isochrones(
 }
 
 /// Computes the isochrones.
-/// The point of origin is used to find the departure stop (the nearest stop).
+/// The walk from the point of origin finds the starting stops: every stop within `max_start_walk`
+/// and the `num_starting_points` closest ones.
 /// The departure date and time must be within the timetable period.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_isochrones(
@@ -433,7 +434,6 @@ pub fn compute_isochrones(
             isochrone_interval.num_minutes()
         );
     }
-    // If there is no departue stop found we just use the default
     let departure_coord = Coordinates::new(CoordinateSystem::WGS84, longitude, latitude);
 
     let (easting, northing) = wgs84_to_lv95(latitude, longitude);
@@ -461,7 +461,6 @@ pub fn compute_isochrones(
 
     let start_time = Instant::now();
 
-    // We get only the stop coordinates
     let data = walk.area_points(
         unique_coordinates_from_routes(&routes, departure_at),
         time_limit,
@@ -480,7 +479,6 @@ pub fn compute_isochrones(
     let isochrones = (0..isochrone_count)
         .map(|i| {
             let current_time_limit = Duration::minutes(isochrone_interval.num_minutes() * (i + 1));
-            // let prev_time_limit = Duration::minutes(isochrone_interval.num_minutes() * i);
             let prev_time_limit = Duration::minutes(0);
 
             let polygons = match display_mode {
@@ -506,7 +504,6 @@ pub fn compute_isochrones(
                     )
                 }
             };
-            // let polygons = MultiPolygon(polygons.into_iter().collect());
             let polygons = polygons.difference(excluded_polygons);
 
             Isochrone::new(polygons, current_time_limit.num_minutes() as u32)
@@ -931,7 +928,6 @@ pub(crate) fn unique_coordinates_from_routes(
         };
         let new_duration = route.arrival_at() - departure_at;
         if let Some((_, duration)) = coordinates_duration.get_mut(&arrival_stop_id) {
-            // We want the shortest trip duration to be kept only
             if new_duration < *duration {
                 *duration = new_duration;
             }
@@ -1030,7 +1026,7 @@ mod polygon_tests {
     use std::io::Write;
     use test_log::test;
 
-    /// Helper function that computes the area of an hexagon
+    /// Area of a regular hexagon of circumradius `r`
     fn hexagon_area(r: f64) -> f64 {
         (3.0 * 3.0_f64.sqrt() / 2.0) * r * r
     }
@@ -1084,11 +1080,10 @@ mod polygon_tests {
             Duration::minutes(0),
         )];
 
-        // The polygon is an hexagon (6 argument)
+        // A hexagon (6 points)
         let result =
             circles::get_polygons(&data, Duration::minutes(30), Duration::minutes(0), 6, 1);
 
-        // Basic assertions
         assert!(!result.0.is_empty(), "Result should not be empty");
         assert_eq!(result.0.len(), 1, "Should have exactly one polygon");
 
@@ -1383,9 +1378,7 @@ mod polygon_tests {
 
     #[test]
     fn test_polygon_area_bounds_single_point() {
-        // For a single point with 30 min time limit and 5 km/h walking speed:
-        // Maximum walkable distance = 30/60 * 5 = 2.5 km
-        // Expected area ≈ π * (2500)^2 ≈ 19.6 million m²
+        // A single point with 30 min at 4 km/h: a 2 km radius, an area of about 12.6 km².
 
         let single_point = vec![(
             Coordinates::new(CoordinateSystem::LV95, 2600000.0, 1200000.0),

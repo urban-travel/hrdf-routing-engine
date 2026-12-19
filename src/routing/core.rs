@@ -259,6 +259,9 @@ fn can_improve_solution(route: &Route, solution: &Option<&Route>) -> bool {
         .is_none_or(|sol| route.arrival_at() <= sol.arrival_at())
 }
 
+/// Whether the candidate is better than the solution: it arrives earlier, then has fewer
+/// connections, then crosses more stops on its first differing connection. A walk alone is not a
+/// solution.
 fn is_improving_solution(
     data_storage: &DataStorage,
     candidate: &Route,
@@ -272,23 +275,20 @@ fn is_improving_solution(
     }
 
     if candidate.sections().len() == 1 && candidate.last_section().journey_id().is_none() {
-        // If the candidate contains only a walking trip, it is not a valid solution.
         return false;
     }
 
     if solution.is_none() {
-        // If this is the first solution found, then we keep the candidate as the solution.
         return true;
     }
 
     let solution = solution.unwrap();
 
-    // A variable suffixed with 1 will always correspond to the candiate, suffixed with 2 will correspond to the solution.
+    // Suffix 1 is the candidate, suffix 2 the solution.
     let t1 = candidate.arrival_at();
     let t2 = solution.arrival_at();
 
     if t1 != t2 {
-        // If the candidate arrives earlier than the solution, then it is a better solution.
         return t1 < t2;
     }
 
@@ -296,25 +296,21 @@ fn is_improving_solution(
     let connection_count_2 = solution.count_connections();
 
     if connection_count_1 != connection_count_2 {
-        // If the candidate requires fewer connections, then it is a better solution.
         return connection_count_1 < connection_count_2;
     }
 
     let sections_1 = candidate.sections_having_journey();
     let sections_2 = solution.sections_having_journey();
 
-    // Compare each connection.
     for i in 0..connection_count_1 {
         let stop_count_1 = count_stops(data_storage, sections_1[i]);
         let stop_count_2 = count_stops(data_storage, sections_2[i]);
 
         if stop_count_1 != stop_count_2 {
-            // If the candidate crosses more stops than the solution, then it is a better solution.
             return stop_count_1 > stop_count_2;
         }
     }
 
-    // The current solution is better than the candidate.
     false
 }
 
@@ -543,24 +539,9 @@ fn update_departure_stop_reverse(
     let last_section = route.last_section();
     let journey = last_section.journey(data_storage).unwrap();
 
-    // We want the physical departure time from target_origin_id.
-    // last_section.arrival_at() is the physical departure time from the current frontier (A).
-    // The journey goes A -> ... -> T -> ... -> B. (where T is target)
-    // No, last_section is B -> A.
-    // So physical journey is A -> B.
-    // We are at A.
-    // If target T is "visited", it means T is in the set of stops on the path.
-    // If the path is B -> A, then T must be A or B or between them.
-    // If T is A, no update needed (already correct).
-    // If T is between A and B (physically A -> T -> B), then we "went too far back" (passed T).
-    // Wait. If we are searching B -> A, we are moving BACKWARDS.
-    // If we passed T, it means T is "after" A in our search (B -> T -> A).
-    // Which means physically A -> T -> B.
-    // So T is physically AFTER A.
-    // So departure from T is LATER than departure from A.
-    // Correct.
-
-    // We use departure_at_of_with_origin to find departure time from T.
+    // The last section is stored B -> A, but the journey runs from A (the frontier, whose
+    // departure time is last_section.arrival_at()) to B. The target T lies on it (A -> T -> B):
+    // the route now departs from T, later than from A.
     let new_arrival_at = journey
         .departure_at_of_with_origin(
             target_origin_id,
@@ -594,14 +575,11 @@ pub(super) fn is_improving_solution_reverse(
     solution: &Option<&Route>,
 ) -> bool {
     fn count_stops(data_storage: &DataStorage, section: &RouteSection) -> usize {
+        // Reverse sections are stored B -> A: count the stops in travel order, from A to B.
         section
             .journey(data_storage)
             .unwrap()
             .count_stops(section.arrival_stop_id(), section.departure_stop_id())
-        // Note: swapped for physical direction A->B (Sec: B->A)
-        // count_stops(dep, arr) usually expects physical direction.
-        // Section: dep=B, arr=A. Physical: A->B.
-        // So we pass (A, B) -> (arr, dep).
     }
 
     if candidate.sections().len() == 1 && candidate.last_section().journey_id().is_none() {

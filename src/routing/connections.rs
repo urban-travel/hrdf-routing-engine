@@ -208,9 +208,8 @@ pub fn get_connections_reverse<'a>(
                 .find(id)
                 .expect("Error: next journey not found");
 
-            // We check if the pair legagy_id is the same because it indicates
-            // that it is the same train continuing the journey although they are stored as
-            // separated journey in the hrdf format for an unknown reason
+            // A through service (same legacy id) is the same train going on, which HRDF stores as
+            // separate journeys: no exchange time.
             if !has_through_service(
                 data_storage,
                 route.arrival_at().date(),
@@ -412,7 +411,6 @@ pub fn next_departures<'a>(
             NaiveDateTime::new(departure_at.date(), create_time(8, 0))
                 .max(departure_at.checked_add_signed(Duration::hours(4)).unwrap())
         } else {
-            // The maximum departure time is 4 hours later.
             departure_at.checked_add_signed(Duration::hours(4)).unwrap()
         };
 
@@ -423,12 +421,12 @@ pub fn next_departures<'a>(
         .concat()
         .into_iter()
         .filter(|&(_, journey_departure_at)| {
-            // Journeys that depart too early or too late are ignored.
             journey_departure_at >= departure_at && journey_departure_at <= max_departure_at
         })
         .collect();
 
-    // Journeys are sorted by ascending departure time, allowing them to be filtered correctly afterwards.
+    // Sorted by departure time, so that the deduplication below keeps the earliest journey to each
+    // destination.
     journeys.sort_by_key(|(_, journey_departure_at)| *journey_departure_at);
 
     let mut routes_to_ignore = routes_to_ignore.unwrap_or_default();
@@ -449,8 +447,7 @@ pub fn next_departures<'a>(
                 routes_to_ignore.insert(hash);
                 true
             } else {
-                // The journey has the same destination as another journey, but arrives later.
-                // It's ignored.
+                // An earlier journey already goes to this destination.
                 false
             }
         })
@@ -462,9 +459,8 @@ pub fn next_departures<'a>(
                     .find(id)
                     .expect("Error: previous journey not found");
 
-                // We check if the pair legagy_id is the same because it indicates
-                // that it is the same train continuing the journey although they are stored as
-                // separated journey in the hrdf format for an unknown reason
+                // A through service (same legacy id) is the same train going on, which HRDF
+                // stores as separate journeys: no exchange time.
                 if !has_through_service(
                     data_storage,
                     departure_at.date(),
@@ -661,14 +657,12 @@ fn exchange_time_journey_pair(
         let exchange_time = data_storage
             .exchange_times_journey()
             .find(id)
-            // .expect(format!("Exchange times journey {id} not found").as_str());
             .unwrap_or_else(|| panic!("Exchange time journey {:?} not found.", id));
 
         if let Some(bit_field_id) = exchange_time.bit_field_id() {
             let bit_field = data_storage
                 .bit_fields()
                 .find(bit_field_id)
-                // .expect(format!("Bit field {bit_field_id} not found").as_str());
                 .unwrap_or_else(|| panic!("Bitfield {:?} not found.", bit_field_id));
 
             if bit_field.bits()[index] == 1 {
