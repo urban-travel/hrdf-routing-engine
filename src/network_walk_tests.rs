@@ -52,8 +52,10 @@ const ORIGINS: [(&str, (f64, f64)); 3] = [("Bern", BERN), ("Genève", GENEVA), (
 const TIME_LIMITS_MINUTES: [i64; 2] = [30, 60];
 
 /// Routes from (or, in `reverse`, to) the point, departing (arriving) at `at`, starting (ending)
-/// at every stop within walking distance in the time limit. With the closest stops only, the
-/// network could start from a stop that the straight line leaves out.
+/// at every stop within walking distance in the time limit (no `num_starting_points` fill).
+/// Each walk model ranks its `num_starting_points` closest stops by its own walk time, on
+/// purpose: the network then avoids e.g. a stop across a river. So with that fill the network
+/// may start from a stop the straight line leaves out, and its isochrone need not lie inside.
 fn routes_from_every_walkable_stop(
     hrdf: &hrdf_parser::Hrdf,
     walk: &WalkModel,
