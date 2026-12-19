@@ -152,10 +152,12 @@ pub fn get_polygons(
         .into_iter()
         .map(|c| {
             let (mut poly, _) = c.into_inner();
+            // The contour crate places value i at pixel center i + 0.5, while the grid computed
+            // value i at min_point + dx * i: subtract the half pixel to put contours back on it.
             poly.map_coords_in_place(|c| {
                 geo::Coord::from(lv95_to_wgs84(
-                    min_point.0 + dx * c.x,
-                    min_point.1 + dx * c.y,
+                    min_point.0 + dx * (c.x - 0.5),
+                    min_point.1 + dx * (c.y - 0.5),
                 ))
             });
             poly
