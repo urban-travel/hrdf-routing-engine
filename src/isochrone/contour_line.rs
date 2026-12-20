@@ -115,8 +115,10 @@ pub fn create_mixed_grid(
                                     )
                             })
                     })
-                    .min()
-                    .unwrap_or(time_limit * 2);
+                    // Unreached cells, and cells reached only far past the limit (e.g. deep in a
+                    // fade-in), all take twice the limit, so one of them cannot outweigh the
+                    // others when grids are averaged.
+                    .fold(time_limit * 2, Duration::min);
 
                 result.push((coord, duration));
             }

@@ -130,25 +130,31 @@ impl WalkModel {
                 // Beyond the network, the walk goes on in a straight line from where it leaves the
                 // network's area, never from deep inside it: from the points reached along the
                 // network at its edge, and from the reached points outside it. Walks from the
-                // points outside it also go on into it.
+                // points outside it that are not on the network also go on into it, as they
+                // cannot go along it.
                 let outside: Vec<_> = reached
                     .iter()
                     .copied()
                     .filter(|&(coordinates, _)| !coverage.contains(coordinates))
+                    .collect();
+                let off_network = outside
+                    .iter()
+                    .copied()
+                    .filter(|&(coordinates, _)| !walk.is_on_network(coordinates))
                     .collect();
                 let points = walk.area_points(reached, time_limit);
                 let leaving = points
                     .iter()
                     .copied()
                     .filter(|&(coordinates, _)| coverage.is_at_edge(coordinates))
-                    .chain(outside.iter().copied())
+                    .chain(outside)
                     .collect();
                 AreaPoints {
                     points,
                     search_radius,
                     beyond_network: Some(BeyondNetwork {
                         leaving,
-                        outside,
+                        off_network,
                         network,
                     }),
                 }
@@ -206,7 +212,7 @@ pub(crate) struct AreaPoints {
     search_radius: f64,
     /// Along the network: where the network has no data, the area is walked in a straight line
     /// from the points where walks leave the network's area. Walks from the points outside it
-    /// also reach into it.
+    /// that are not on the network also reach into it.
     #[cfg(feature = "walk-network")]
     beyond_network: Option<BeyondNetwork>,
 }
@@ -216,8 +222,9 @@ pub(crate) struct AreaPoints {
 struct BeyondNetwork {
     /// The points from which walks leave the network's area.
     leaving: Vec<(Coordinates, Duration)>,
-    /// The reached points outside the network's area (included in `leaving`).
-    outside: Vec<(Coordinates, Duration)>,
+    /// The reached points outside the network's area that are not on the network (included in
+    /// `leaving`).
+    off_network: Vec<(Coordinates, Duration)>,
     network: std::sync::Arc<crate::WalkNetwork>,
 }
 
@@ -263,7 +270,7 @@ impl AreaPoints {
                     detour: BEYOND_NETWORK_DETOUR,
                 },
                 GridPoints {
-                    points: &beyond.outside,
+                    points: &beyond.off_network,
                     search_radius: beyond_radius,
                     detour: BEYOND_NETWORK_DETOUR,
                 },
@@ -391,6 +398,11 @@ mod network {
 
         fn snap(&self, coordinates: Coordinates) -> Option<(u32, f64)> {
             self.network.nearest_node(coordinates, MAX_SNAP_DISTANCE_M)
+        }
+
+        /// Whether walks from the point go along the network (it is close enough to snap to it).
+        pub(super) fn is_on_network(&self, coordinates: Coordinates) -> bool {
+            self.snap(coordinates).is_some()
         }
 
         /// Replaces the straight-line walks to the candidate stops by walks along the network.
