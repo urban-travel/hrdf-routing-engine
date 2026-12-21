@@ -118,10 +118,8 @@ impl CoverageArea {
                 } else if polygon.intersects(&rect) {
                     for x in bx * BLOCK_CELLS..(bx + 1) * BLOCK_CELLS {
                         for y in by * BLOCK_CELLS..(by + 1) * BLOCK_CELLS {
-                            let center = Point::new(
-                                (x as f64 + 0.5) * CELL_M,
-                                (y as f64 + 0.5) * CELL_M,
-                            );
+                            let center =
+                                Point::new((x as f64 + 0.5) * CELL_M, (y as f64 + 0.5) * CELL_M);
                             if polygon.contains(&center) {
                                 area.insert_row(y, x, x);
                             }
@@ -215,7 +213,12 @@ impl CoverageArea {
         let blocks_per_tile = (EXTRACT_TILE_M / (CELL_M * BLOCK_CELLS as f64)) as i32;
         self.blocks
             .keys()
-            .map(|&(bx, by)| (bx.div_euclid(blocks_per_tile), by.div_euclid(blocks_per_tile)))
+            .map(|&(bx, by)| {
+                (
+                    bx.div_euclid(blocks_per_tile),
+                    by.div_euclid(blocks_per_tile),
+                )
+            })
             .collect()
     }
 
@@ -371,7 +374,11 @@ mod tests {
         assert!(!area.contains(at(2_602_050.0, 1_202_050.0)));
         // About the disk's area.
         let disk_km2 = std::f64::consts::PI * 2.008f64.powi(2);
-        assert!((area.area_km2() - disk_km2).abs() < 0.1, "{}", area.area_km2());
+        assert!(
+            (area.area_km2() - disk_km2).abs() < 0.1,
+            "{}",
+            area.area_km2()
+        );
     }
 
     #[test]
