@@ -44,7 +44,7 @@ pub const SWITZERLAND_PBF_URL: &str =
     "https://download.geofabrik.de/europe/switzerland-latest.osm.pbf";
 
 /// Bump when the graph format or the way it is built changes, to invalidate old caches.
-const CACHE_FORMAT_VERSION: u32 = 4;
+const CACHE_FORMAT_VERSION: u32 = 5;
 
 /// A graph node in the spatial index.
 #[derive(Debug, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ impl WalkNetwork {
         }
     }
 
-    /// Where the network has all foot ways. By default, the cells holding its nodes.
+    /// Where the network has all foot ways. By default, the 1 km blocks holding its nodes.
     pub fn coverage(&self) -> &CoverageArea {
         &self.coverage
     }

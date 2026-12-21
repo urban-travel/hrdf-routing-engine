@@ -1,7 +1,7 @@
 use chrono::Duration;
-use geo::{BoundingRect, Contains, Intersects, MultiPolygon, Polygon, Rect, coord};
+use geo::{BoundingRect, Contains, Intersects, MultiPolygon, Point, Polygon, Rect, coord};
 use hrdf_parser::Coordinates;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,15 +12,24 @@ use crate::{
     },
 };
 
-/// Side in meters of the cells the coverage area is made of.
-const CELL_M: f64 = 1000.0;
+/// Side in meters of the cells the coverage area is made of: those of the contour grid, so that
+/// the edge of the area follows the walks around the stops instead of showing as steps.
+const CELL_M: f64 = 100.0;
 
-/// Extra distance kept around every walk, so that stops and the area fill near its edge still
-/// find the network (stops are snapped up to 300 m away).
-const MARGIN_M: f64 = 300.0;
-
-/// Cells per side of the blocks used to find the Geofabrik extracts the area touches.
+/// Cells per side of the blocks (1 km) the area is stored in, one bit per cell.
 const BLOCK_CELLS: i32 = 10;
+
+/// A block with all its cells.
+const FULL_BLOCK: u128 = (1 << (BLOCK_CELLS * BLOCK_CELLS)) - 1;
+
+/// Side in meters of the tiles used to find the Geofabrik extracts the area touches.
+const EXTRACT_TILE_M: f64 = 10_000.0;
+
+/// Extra distance in meters kept around every walk, so that stops and the area fill near its
+/// edge still find the network (stops are snapped up to 300 m away). With it, the area is about
+/// as large as with the 1 km cells used before, which measured best against a network reaching
+/// farther (2026-12).
+const MARGIN_M: f64 = 937.0;
 
 /// Geofabrik's index of its extracts, with their boundaries.
 pub const GEOFABRIK_INDEX_URL: &str = "https://download.geofabrik.de/index-v1.json";
@@ -45,7 +54,9 @@ pub fn walk_radius_m(time_limit: Duration, elapsed: Duration) -> Option<f64> {
 /// (the walks around the stops), and where the walking network has all foot ways.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct CoverageArea {
-    cells: FxHashSet<(i32, i32)>,
+    /// The blocks of [`BLOCK_CELLS`] x [`BLOCK_CELLS`] cells with any cell in the area, with
+    /// one bit per cell (bit `BLOCK_CELLS * row + column`).
+    blocks: FxHashMap<(i32, i32), u128>,
 }
 
 fn cell_of(easting: f64, northing: f64) -> (i32, i32) {
@@ -55,68 +66,119 @@ fn cell_of(easting: f64, northing: f64) -> (i32, i32) {
     )
 }
 
+fn block_and_bit((x, y): (i32, i32)) -> ((i32, i32), u32) {
+    let block = (x.div_euclid(BLOCK_CELLS), y.div_euclid(BLOCK_CELLS));
+    let bit = y.rem_euclid(BLOCK_CELLS) * BLOCK_CELLS + x.rem_euclid(BLOCK_CELLS);
+    (block, bit as u32)
+}
+
 impl CoverageArea {
-    /// The cells any of whose points is within a walk of the given radius (in meters) around a
-    /// stop, plus [`MARGIN_M`].
+    /// The cells whose center is within a walk of the given radius (in meters) around a stop,
+    /// plus [`MARGIN_M`] and half the diagonal of a cell.
     pub fn around(walks: impl IntoIterator<Item = (Coordinates, f64)>) -> Self {
         let half_diagonal = CELL_M * std::f64::consts::FRAC_1_SQRT_2;
-        let mut cells = FxHashSet::default();
+        let mut area = Self::default();
         for (stop, radius) in walks {
             let reach = radius + MARGIN_M + half_diagonal;
             let (e, n) = (stop.easting().unwrap(), stop.northing().unwrap());
-            let (ce, cn) = cell_of(e, n);
+            let (_, cn) = cell_of(e, n);
             let k = (reach / CELL_M).ceil() as i32;
-            for i in -k..=k {
-                for j in -k..=k {
-                    let x = (ce + i) as f64 * CELL_M + CELL_M / 2.0;
-                    let y = (cn + j) as f64 * CELL_M + CELL_M / 2.0;
-                    if (x - e).powi(2) + (y - n).powi(2) <= reach * reach {
-                        cells.insert((ce + i, cn + j));
+            for y in cn - k..=cn + k {
+                let dy = (y as f64 + 0.5) * CELL_M - n;
+                if dy.abs() > reach {
+                    continue;
+                }
+                // The cells of this row whose center is within reach.
+                let half_width = (reach * reach - dy * dy).sqrt();
+                let first = ((e - half_width) / CELL_M - 0.5).ceil() as i32;
+                let last = ((e + half_width) / CELL_M - 0.5).floor() as i32;
+                area.insert_row(y, first, last);
+            }
+        }
+        area
+    }
+
+    /// The cells inside a (LV95) polygon: its blocks entirely inside, and in the blocks across
+    /// its boundary, the cells whose center is inside (at most half a cell of those is outside).
+    pub fn from_polygon(polygon: &MultiPolygon) -> Self {
+        let mut area = Self::default();
+        let Some(bounds) = polygon.bounding_rect() else {
+            return area;
+        };
+        let block_m = CELL_M * BLOCK_CELLS as f64;
+        let block_of = |v: f64| (v / block_m).floor() as i32;
+        for bx in block_of(bounds.min().x)..=block_of(bounds.max().x) {
+            for by in block_of(bounds.min().y)..=block_of(bounds.max().y) {
+                let rect = Rect::new(
+                    coord! { x: bx as f64 * block_m, y: by as f64 * block_m },
+                    coord! { x: (bx + 1) as f64 * block_m, y: (by + 1) as f64 * block_m },
+                );
+                if polygon.contains(&rect.to_polygon()) {
+                    area.blocks.insert((bx, by), FULL_BLOCK);
+                } else if polygon.intersects(&rect) {
+                    for x in bx * BLOCK_CELLS..(bx + 1) * BLOCK_CELLS {
+                        for y in by * BLOCK_CELLS..(by + 1) * BLOCK_CELLS {
+                            let center = Point::new(
+                                (x as f64 + 0.5) * CELL_M,
+                                (y as f64 + 0.5) * CELL_M,
+                            );
+                            if polygon.contains(&center) {
+                                area.insert_row(y, x, x);
+                            }
+                        }
                     }
                 }
             }
         }
-        Self { cells }
+        area
     }
 
-    /// The cells entirely inside a (LV95) polygon. A cell only partly inside is left out, since
-    /// part of it has no data.
-    pub fn from_polygon(polygon: &MultiPolygon) -> Self {
-        let mut cells = FxHashSet::default();
-        let Some(bounds) = polygon.bounding_rect() else {
-            return Self { cells };
-        };
-        let (min_x, min_y) = cell_of(bounds.min().x, bounds.min().y);
-        let (max_x, max_y) = cell_of(bounds.max().x, bounds.max().y);
-        for x in min_x..=max_x {
-            for y in min_y..=max_y {
-                let rect = Rect::new(
-                    coord! { x: x as f64 * CELL_M, y: y as f64 * CELL_M },
-                    coord! { x: (x + 1) as f64 * CELL_M, y: (y + 1) as f64 * CELL_M },
-                );
-                if polygon.contains(&rect.to_polygon()) {
-                    cells.insert((x, y));
-                }
-            }
-        }
-        Self { cells }
-    }
-
-    /// The cells containing any of the points.
+    /// The blocks (1 km) containing any of the points. Without a boundary, cells near the
+    /// network's nodes count as having data even where they hold no node themselves.
     pub fn of_points(points: impl IntoIterator<Item = Coordinates>) -> Self {
-        let cells = points
+        let blocks = points
             .into_iter()
-            .map(|point| cell_of(point.easting().unwrap(), point.northing().unwrap()))
+            .map(|point| {
+                let (block, _) =
+                    block_and_bit(cell_of(point.easting().unwrap(), point.northing().unwrap()));
+                (block, FULL_BLOCK)
+            })
             .collect();
-        Self { cells }
+        Self { blocks }
     }
 
     pub fn extend(&mut self, other: &CoverageArea) {
-        self.cells.extend(other.cells.iter().copied());
+        for (&block, &bits) in &other.blocks {
+            *self.blocks.entry(block).or_default() |= bits;
+        }
+    }
+
+    /// Adds the cells `first..=last` of row `y`.
+    fn insert_row(&mut self, y: i32, first: i32, last: i32) {
+        if first > last {
+            return;
+        }
+        let row = y.rem_euclid(BLOCK_CELLS);
+        for bx in first.div_euclid(BLOCK_CELLS)..=last.div_euclid(BLOCK_CELLS) {
+            let low = first.max(bx * BLOCK_CELLS) - bx * BLOCK_CELLS;
+            let high = last.min(bx * BLOCK_CELLS + BLOCK_CELLS - 1) - bx * BLOCK_CELLS;
+            let bits = ((1u128 << (high - low + 1)) - 1) << (row * BLOCK_CELLS + low);
+            *self
+                .blocks
+                .entry((bx, y.div_euclid(BLOCK_CELLS)))
+                .or_default() |= bits;
+        }
+    }
+
+    fn has_cell(&self, cell: (i32, i32)) -> bool {
+        let (block, bit) = block_and_bit(cell);
+        self.blocks
+            .get(&block)
+            .is_some_and(|bits| (bits >> bit) & 1 == 1)
     }
 
     pub fn contains(&self, coordinates: Coordinates) -> bool {
-        self.cells.contains(&cell_of(
+        self.has_cell(cell_of(
             coordinates.easting().unwrap(),
             coordinates.northing().unwrap(),
         ))
@@ -129,52 +191,31 @@ impl CoverageArea {
             coordinates.easting().unwrap(),
             coordinates.northing().unwrap(),
         );
-        (-1..=1).any(|i| (-1..=1).any(|j| !self.cells.contains(&(x + i, y + j))))
-    }
-
-    /// How deep in meters a point is inside the area: its distance to the nearest cell outside
-    /// it, if less than a cell (`None` deeper, and 0 outside the area).
-    pub fn depth(&self, coordinates: Coordinates) -> Option<f64> {
-        let (e, n) = (
-            coordinates.easting().unwrap(),
-            coordinates.northing().unwrap(),
-        );
-        let (x, y) = cell_of(e, n);
-        // Cells farther than the 3 x 3 around the point's cell are at least a cell away.
-        (-1..=1)
-            .flat_map(|i| (-1..=1).map(move |j| (x + i, y + j)))
-            .filter(|cell| !self.cells.contains(cell))
-            .map(|(cx, cy)| {
-                let (x0, y0) = (cx as f64 * CELL_M, cy as f64 * CELL_M);
-                let dx = (x0 - e).max(e - (x0 + CELL_M)).max(0.0);
-                let dy = (y0 - n).max(n - (y0 + CELL_M)).max(0.0);
-                dx.hypot(dy)
-            })
-            .min_by(f64::total_cmp)
-            .filter(|&depth| depth < CELL_M)
+        (-1..=1).any(|i| (-1..=1).any(|j| !self.has_cell((x + i, y + j))))
     }
 
     pub fn area_km2(&self) -> f64 {
-        self.cells.len() as f64 * CELL_M * CELL_M / 1e6
+        let cells: u32 = self.blocks.values().map(|bits| bits.count_ones()).sum();
+        cells as f64 * CELL_M * CELL_M / 1e6
     }
 
-    /// Whether the area touches a (LV95) polygon. Checked by blocks of cells, so it may answer
-    /// yes for a polygon up to one block away.
-    fn intersects(&self, blocks: &FxHashSet<(i32, i32)>, polygon: &MultiPolygon) -> bool {
-        let block_m = CELL_M * BLOCK_CELLS as f64;
-        blocks.iter().any(|&(bx, by)| {
+    /// Whether the area touches a (LV95) polygon. Checked by tiles of [`EXTRACT_TILE_M`], so it
+    /// may answer yes for a polygon up to one tile away.
+    fn intersects(&self, tiles: &FxHashSet<(i32, i32)>, polygon: &MultiPolygon) -> bool {
+        tiles.iter().any(|&(tx, ty)| {
             let rect = Rect::new(
-                coord! { x: bx as f64 * block_m, y: by as f64 * block_m },
-                coord! { x: (bx + 1) as f64 * block_m, y: (by + 1) as f64 * block_m },
+                coord! { x: tx as f64 * EXTRACT_TILE_M, y: ty as f64 * EXTRACT_TILE_M },
+                coord! { x: (tx + 1) as f64 * EXTRACT_TILE_M, y: (ty + 1) as f64 * EXTRACT_TILE_M },
             );
             polygon.intersects(&rect)
         })
     }
 
-    fn blocks(&self) -> FxHashSet<(i32, i32)> {
-        self.cells
-            .iter()
-            .map(|&(x, y)| (x.div_euclid(BLOCK_CELLS), y.div_euclid(BLOCK_CELLS)))
+    fn tiles(&self) -> FxHashSet<(i32, i32)> {
+        let blocks_per_tile = (EXTRACT_TILE_M / (CELL_M * BLOCK_CELLS as f64)) as i32;
+        self.blocks
+            .keys()
+            .map(|&(bx, by)| (bx.div_euclid(blocks_per_tile), by.div_euclid(blocks_per_tile)))
             .collect()
     }
 
@@ -203,7 +244,7 @@ impl CoverageArea {
             false
         };
 
-        let blocks = self.blocks();
+        let tiles = self.tiles();
         let mut urls = Vec::new();
         for feature in &index.features {
             let id = feature.properties.id.as_str();
@@ -214,7 +255,7 @@ impl CoverageArea {
             {
                 continue;
             }
-            if self.intersects(&blocks, &feature.geometry.to_lv95()) {
+            if self.intersects(&tiles, &feature.geometry.to_lv95()) {
                 urls.push(feature.properties.urls.pbf.clone());
             }
         }
@@ -321,68 +362,81 @@ mod tests {
 
     #[test]
     fn cells_within_the_walk_around_a_stop_are_covered() {
-        let area = CoverageArea::around([(at(2_600_500.0, 1_200_500.0), 1000.0)]);
-        assert!(area.contains(at(2_600_500.0, 1_200_500.0)));
-        assert!(area.contains(at(2_601_700.0, 1_200_500.0)));
-        assert!(!area.contains(at(2_603_500.0, 1_200_500.0)));
+        // 1 km plus the margin (937 m) and half a cell diagonal (71 m): 2,008 m.
+        let area = CoverageArea::around([(at(2_600_550.0, 1_200_550.0), 1000.0)]);
+        assert!(area.contains(at(2_600_550.0, 1_200_550.0)));
+        assert!(area.contains(at(2_602_450.0, 1_200_550.0)));
+        assert!(area.contains(at(2_599_250.0, 1_199_250.0)));
+        assert!(!area.contains(at(2_602_650.0, 1_200_550.0)));
+        assert!(!area.contains(at(2_602_050.0, 1_202_050.0)));
+        // About the disk's area.
+        let disk_km2 = std::f64::consts::PI * 2.008f64.powi(2);
+        assert!((area.area_km2() - disk_km2).abs() < 0.1, "{}", area.area_km2());
+    }
+
+    #[test]
+    fn rows_of_cells_cross_blocks_and_negative_coordinates() {
+        let mut area = CoverageArea::default();
+        // Cells -15..=12 of row -3: blocks -2, -1, 0 and 1.
+        area.insert_row(-3, -15, 12);
+        assert_eq!(area.area_km2(), 28.0 * 0.01);
+        assert!(area.contains(at(-1450.0, -250.0)));
+        assert!(area.contains(at(1250.0, -250.0)));
+        assert!(!area.contains(at(-1550.0, -250.0)));
+        assert!(!area.contains(at(1350.0, -250.0)));
+        assert!(!area.contains(at(0.0, -350.0)));
+        assert!(!area.contains(at(0.0, -150.0)));
     }
 
     #[test]
     fn the_edge_is_the_outside_and_the_cells_next_to_it() {
-        // 5 x 5 cells: the inner 3 x 3 have covered cells all around them, the outer ring does not.
-        let area = CoverageArea::of_points((0..5).flat_map(|x| {
-            (0..5).map(move |y| at(500.0 + 1000.0 * x as f64, 500.0 + 1000.0 * y as f64))
-        }));
-        assert!(!area.is_at_edge(at(2500.0, 2500.0)));
-        assert!(!area.is_at_edge(at(1500.0, 3500.0)));
-        assert!(area.is_at_edge(at(500.0, 2500.0)));
-        assert!(area.is_at_edge(at(4500.0, 4500.0)));
-        assert!(area.is_at_edge(at(5500.0, 2500.0)));
+        // 5 x 5 cells of 100 m: the inner 3 x 3 have covered cells all around them, the outer
+        // ring does not.
+        let mut area = CoverageArea::default();
+        for y in 0..5 {
+            area.insert_row(y, 0, 4);
+        }
+        assert!(!area.is_at_edge(at(250.0, 250.0)));
+        assert!(!area.is_at_edge(at(150.0, 350.0)));
+        assert!(area.is_at_edge(at(50.0, 250.0)));
+        assert!(area.is_at_edge(at(450.0, 450.0)));
+        assert!(area.is_at_edge(at(550.0, 250.0)));
     }
 
     #[test]
-    fn the_depth_is_the_distance_to_the_nearest_cell_outside() {
-        // Cells (0, 0) and (1, 0) only.
-        let area = CoverageArea::of_points([at(500.0, 500.0), at(1500.0, 500.0)]);
-        assert_eq!(area.depth(at(2500.0, 500.0)), Some(0.0));
-        assert_eq!(area.depth(at(1000.0, 300.0)), Some(300.0));
-        assert_eq!(area.depth(at(1000.0, 500.0)), Some(500.0));
-        // Inside a large area, a cell or more from its edge.
-        let large = CoverageArea::of_points((0..5).flat_map(|x| {
-            (0..5).map(move |y| at(500.0 + 1000.0 * x as f64, 500.0 + 1000.0 * y as f64))
-        }));
-        assert_eq!(large.depth(at(2500.0, 2500.0)), None);
-        assert!((large.depth(at(200.0, 2500.0)).unwrap() - 200.0).abs() < 1e-9);
-        assert_eq!(large.depth(at(1200.0, 2500.0)), None);
-    }
-
-    #[test]
-    fn polygons_cover_the_cells_inside_them_and_points_their_own_cells() {
+    fn polygons_cover_the_cells_whose_center_is_inside() {
         let rectangle: MultiPolygon = vec![Polygon::new(
             vec![
                 (0.0, 0.0),
-                (2500.0, 0.0),
-                (2500.0, 1500.0),
-                (0.0, 1500.0),
+                (2520.0, 0.0),
+                (2520.0, 1480.0),
+                (0.0, 1480.0),
                 (0.0, 0.0),
             ]
             .into(),
             vec![],
         )]
         .into();
-        // Only the cells (0, 0) and (1, 0) are entirely inside.
+        // The blocks (0, 0) and (1, 0) are entirely inside, the rest by cells: 25 x 15 cells.
         let area = CoverageArea::from_polygon(&rectangle);
-        assert_eq!(area.area_km2(), 2.0);
+        assert!((area.area_km2() - 3.75).abs() < 1e-9, "{}", area.area_km2());
         assert!(area.contains(at(1900.0, 900.0)));
-        assert!(!area.contains(at(2100.0, 500.0)));
-        assert!(!area.contains(at(500.0, 1100.0)));
+        assert!(area.contains(at(2490.0, 1390.0)));
+        assert!(!area.contains(at(2510.0, 500.0)));
+        assert!(!area.contains(at(500.0, 1510.0)));
+    }
 
+    #[test]
+    fn points_cover_their_blocks() {
         let mut points = CoverageArea::of_points([at(500.0, 500.0), at(-500.0, -500.0)]);
         assert_eq!(points.area_km2(), 2.0);
         assert!(points.contains(at(-900.0, -100.0)));
         assert!(!points.contains(at(-500.0, 500.0)));
-        points.extend(&area);
-        assert_eq!(points.area_km2(), 3.0);
+        let mut cells = CoverageArea::default();
+        cells.insert_row(5, 10, 14);
+        points.extend(&cells);
+        assert!((points.area_km2() - 2.05).abs() < 1e-9);
+        assert!(points.contains(at(1450.0, 550.0)));
     }
 
     #[test]

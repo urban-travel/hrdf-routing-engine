@@ -12,7 +12,7 @@ use crate::isochrone::{
 };
 
 #[cfg(feature = "walk-network")]
-use network::{BEYOND_NETWORK_DETOUR, fade_in_time};
+use network::BEYOND_NETWORK_DETOUR;
 #[cfg(feature = "walk-network")]
 pub use network::{DEFAULT_MAX_OFFROAD_DISTANCE_M, NetworkWalk};
 
@@ -280,13 +280,10 @@ impl AreaPoints {
             return create_mixed_grid(
                 &sources,
                 |cell| {
-                    if !coverage.contains(cell) {
-                        return vec![(1, zero)];
-                    }
-                    // Near the edge of the network's area, the walks leaving it fade into it.
-                    match coverage.depth(cell).and_then(fade_in_time) {
-                        Some(extra) => vec![(0, zero), (2, zero), (1, extra)],
-                        None => vec![(0, zero), (2, zero)],
+                    if coverage.contains(cell) {
+                        vec![(0, zero), (2, zero)]
+                    } else {
+                        vec![(1, zero)]
                     }
                 },
                 bounding_box,
@@ -323,30 +320,6 @@ mod network {
 
     /// Default distance in meters a cell of the contour grid may be from the walking network.
     pub const DEFAULT_MAX_OFFROAD_DISTANCE_M: f64 = 100.0;
-
-    /// How fast the walks leaving the network's area fade into it (see [`fade_in_time`]).
-    const FADE_IN_FACTOR: f64 = 1.0;
-
-    /// Depth in meters of the band along the edge of the network's area into which the walks
-    /// leaving it fade (the cell size of the area, the farthest [`CoverageArea::depth`] reaches).
-    const FADE_IN_DEPTH_M: f64 = 1000.0;
-
-    /// Extra time of a walk leaving the network's area to a point `depth` meters inside it. The
-    /// area has the network's foot ways only, so such a walk does not exist; it smooths the
-    /// change between the straight lines beyond the area and the network inside it, which would
-    /// otherwise follow the area's cells. It starts at 0 at the edge and has no limit at
-    /// [`FADE_IN_DEPTH_M`] (`None` from there on).
-    ///
-    /// [`CoverageArea::depth`]: crate::walk_network::CoverageArea::depth
-    pub fn fade_in_time(depth: f64) -> Option<Duration> {
-        let ratio = depth / FADE_IN_DEPTH_M;
-        (ratio < 1.0).then(|| {
-            distance_to_time(
-                FADE_IN_FACTOR * depth / (1.0 - ratio),
-                WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
-            )
-        })
-    }
 
     /// Where the network has no data, walks are this many times as long as the straight line:
     /// the median detour along the Swiss network for walks of 1 to 2.5 km (measured in 2026-12).
@@ -655,13 +628,13 @@ mod tests {
     }
 
     /// Walking along `network`, with data in the rectangle `[x0, x1] x [y0, y1]` (relative to
-    /// [`at`]), widened by 50 m so that the 1 km cells it bounds are entirely inside.
+    /// [`at`]).
     fn walk_with_data_in(
         network: crate::WalkNetwork,
         (x0, y0, x1, y1): (f64, f64, f64, f64),
     ) -> WalkModel {
-        let (x0, y0) = (2_600_000.0 + x0 - 50.0, 1_200_000.0 + y0 - 50.0);
-        let (x1, y1) = (2_600_000.0 + x1 + 50.0, 1_200_000.0 + y1 + 50.0);
+        let (x0, y0) = (2_600_000.0 + x0, 1_200_000.0 + y0);
+        let (x1, y1) = (2_600_000.0 + x1, 1_200_000.0 + y1);
         let data: MultiPolygon = vec![Polygon::new(
             vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)].into(),
             vec![],
@@ -703,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_area_follows_the_network_where_it_has_data_and_straight_lines_beyond() {
-        // A path going east from the stop, with data only in the four 1 km cells east of it.
+        // A path going east from the stop, with data only in the 2 x 2 km east of it.
         let path: Vec<_> = (0..=20).map(|i| at(100.0 * i as f64, 0.0)).collect();
         let walk = path_walk(&path, (0.0, -1000.0, 2000.0, 1000.0));
         let time_at = grid_minutes(
@@ -722,36 +695,23 @@ mod tests {
 
     #[test]
     fn beyond_the_network_the_walk_goes_on_from_where_it_leaves_the_network() {
-        // Data in [0, 5000] x [-2000, 2000]. The stop is in the middle of it, more than a cell
-        // away from its edge, on a path going east and leaving it at 5000 m.
+        // Data in [0, 5000] x [-2000, 2000]. The stop is in the middle of it, on a path going
+        // east and leaving it at 5000 m.
         let path: Vec<_> = (25..=55).map(|i| at(100.0 * i as f64, 0.0)).collect();
         let walk = path_walk(&path, (0.0, -2000.0, 5000.0, 2000.0));
         let time_at = grid_minutes(
             &walk,
             vec![(at(2500.0, 0.0), Duration::zero())],
-            Duration::minutes(60),
+            Duration::minutes(120),
         );
 
-        // 2.5 km north of the stop, beyond the data: not from the stop, but 1.5 km along the
-        // path to the first cell at the edge of the data (22.5 min), then 2.92 km on.
-        assert!((time_at(at(2500.0, 2500.0)) - (22.5 + minutes_beyond(2915.0))).abs() < 1.0);
+        // 2.5 km north of the stop, beyond the data: not from the stop, but 2.4 km along the
+        // path to the last cell of the data (36 min), then 3.47 km on.
+        assert!((time_at(at(2500.0, 2500.0)) - (36.0 + minutes_beyond(3466.0))).abs() < 1.0);
         // East, past the end of the data: 3 km along the path (45 min), then 500 m on.
         assert!((time_at(at(6000.0, 0.0)) - (45.0 + minutes_beyond(500.0))).abs() < 1.0);
-        // 100 m inside the data, 1.9 km from the path: the same walk from the edge, 2.42 km,
-        // fading in.
-        let fade_in = fade_in_time(100.0).unwrap().num_seconds() as f64 / 60.0;
-        assert!(
-            (time_at(at(2500.0, 1900.0)) - (22.5 + minutes_beyond(2421.0) + fade_in)).abs() < 1.0
-        );
-    }
-
-    #[test]
-    fn walks_fade_into_the_network_area_within_a_cell() {
-        assert_eq!(fade_in_time(0.0), Some(Duration::zero()));
-        // 500 m / (1 - 0.5) = 1 km, 15 min at 4 km/h.
-        assert_eq!(fade_in_time(500.0), Some(Duration::minutes(15)));
-        assert!(fade_in_time(900.0).unwrap() > Duration::minutes(2 * 60));
-        assert_eq!(fade_in_time(1000.0), None);
+        // 100 m inside the data, 1.9 km from the path: the walks beyond it do not go there.
+        assert!(time_at(at(2500.0, 1900.0)) > 120.0);
     }
 
     #[test]

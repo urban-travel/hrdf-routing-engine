@@ -115,9 +115,9 @@ pub fn create_mixed_grid(
                                     )
                             })
                     })
-                    // Unreached cells, and cells reached only far past the limit (e.g. deep in a
-                    // fade-in), all take twice the limit, so one of them cannot outweigh the
-                    // others when grids are averaged.
+                    // Unreached cells, and cells reached only far past the limit (e.g. by long
+                    // straight-line walks), all take twice the limit, so one of them cannot
+                    // outweigh the others when grids are averaged.
                     .fold(time_limit * 2, Duration::min);
 
                 result.push((coord, duration));
