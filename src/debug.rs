@@ -29,7 +29,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     println!();
     let start_time = Instant::now();
 
-    // 1. Petit-Lancy, Les Esserts => Onex, Bandol
     println!("1. Petit-Lancy, Les Esserts => Onex, Bandol");
     plan_journey(
         hrdf,
@@ -41,7 +40,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 2. Petit-Lancy, Les Esserts => Genève-Aéroport
     println!("2. Petit-Lancy, Les Esserts => Genève-Aéroport");
     plan_journey(
         hrdf,
@@ -53,7 +51,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 3. Avully, village => Pont-Céard, gare
     println!("3. Avully, village => Pont-Céard, gare");
     plan_journey(
         hrdf,
@@ -65,7 +62,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 4. Petit-Lancy, Les Esserts => Vevey, Palud
     println!("4. Petit-Lancy, Les Esserts => Vevey, Palud");
     plan_journey(
         hrdf,
@@ -77,7 +73,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 5. Genève, gare Cornavin => Avusy, village
     println!("5. Genève, gare Cornavin => Avusy, village");
     plan_journey(
         hrdf,
@@ -89,7 +84,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 6. Genève => Bern, Bierhübeli
     println!("6. Genève => Bern, Bierhübeli");
     plan_journey(
         hrdf,
@@ -101,7 +95,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 7. Genève => Zürich HB
     println!("7. Genève => Zürich HB");
     plan_journey(
         hrdf,
@@ -113,7 +106,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 8. Zürich HB => Lugano, Genzana
     println!("8. Zürich HB => Lugano, Genzana");
     plan_journey(
         hrdf,
@@ -125,7 +117,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 9. Chancy, Douane => Campocologno
     println!("9. Chancy, Douane => Campocologno");
     plan_journey(
         hrdf,
@@ -137,7 +128,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 10. Chancy, Douane => Sevelen, Post
     println!("10. Chancy, Douane => Sevelen, Post");
     plan_journey(
         hrdf,
@@ -149,7 +139,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    // 11. Genève => Paris gare de Lyon
     println!("11. Genève => Paris gare de Lyon");
     plan_journey(
         hrdf,
@@ -161,7 +150,6 @@ pub fn test_plan_journey(hrdf: &Hrdf) {
     );
     println!("==============================================");
 
-    //12. Genève => Lausanne
     println!("12. Genève => Lausanne");
     plan_journey(
         hrdf,

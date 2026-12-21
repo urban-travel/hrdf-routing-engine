@@ -30,8 +30,6 @@ impl RouteSection {
         }
     }
 
-    // Getters/Setters
-
     pub fn journey_id(&self) -> Option<i32> {
         self.journey_id
     }
@@ -64,10 +62,6 @@ impl RouteSection {
         self.journey_id.is_none()
     }
 
-    // Functions
-
-    // pub fn journey<'a>(&'a self, data_storage: &'a DataStorage) -> Option<&Journey> {
-    //     self.journey_id.map(|id| data_storage.journeys().find(id))?
     pub fn journey<'a>(&'a self, data_storage: &'a DataStorage) -> Option<&'a Journey> {
         self.journey_id.map(|id| {
             data_storage
@@ -86,12 +80,9 @@ pub struct Route {
 
 impl Hash for Route {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        // Hash the sections vector
         self.sections.hash(state);
 
-        // Hash the visited stops set
-        // Note: FxHashSet does not guarantee order, so we should hash in a stable way
-        // For consistency, iterate in sorted order
+        // FxHashSet has no stable order: hash the stops sorted.
         let mut stops: Vec<_> = self.visited_stops.iter().collect();
         stops.sort();
         stops.hash(state);
@@ -106,8 +97,6 @@ impl Route {
         }
     }
 
-    // Getters/Setters
-
     pub fn sections(&self) -> &Vec<RouteSection> {
         &self.sections
     }
@@ -115,8 +104,6 @@ impl Route {
     pub fn visited_stops(&self) -> &FxHashSet<i32> {
         &self.visited_stops
     }
-
-    // Functions
 
     pub fn last_section(&self) -> &RouteSection {
         // A route always contains at least one section.
@@ -197,18 +184,16 @@ impl RoutingAlgorithmArgs {
         Self::new(RoutingAlgorithmMode::ManyToOneStops, None, Some(time_limit))
     }
 
-    // Getters/Setters
-
     pub fn mode(&self) -> RoutingAlgorithmMode {
         self.mode
     }
 
-    /// Do not call this function if you are not sure that arrival_stop_id is not None.
+    /// Panics if arrival_stop_id is None.
     pub fn arrival_stop_id(&self) -> i32 {
         self.arrival_stop_id.unwrap()
     }
 
-    /// Do not call this function if you are not sure that time_limit is not None.
+    /// Panics if time_limit is None.
     pub fn time_limit(&self) -> NaiveDateTime {
         self.time_limit.unwrap()
     }
@@ -220,16 +205,6 @@ pub struct RouteResult {
     arrival_at: NaiveDateTime,
     sections: Vec<RouteSectionResult>,
 }
-
-// impl Clone for RouteResult {
-//     fn clone(&self) -> Self {
-//         RouteResult {
-//             departure_at: self.departure_at,
-//             arrival_at: self.arrival_at,
-//             sections: self.sections.clone(),
-//         }
-//     }
-// }
 
 impl RouteResult {
     pub fn new(
@@ -243,8 +218,6 @@ impl RouteResult {
             sections,
         }
     }
-
-    // Getters/Setters
 
     pub fn departure_at(&self) -> NaiveDateTime {
         if let Some(rs) = self.sections.first() {
@@ -377,8 +350,6 @@ impl RouteSectionResult {
         }
     }
 
-    // Getters/Setters
-
     pub fn departure_stop_id(&self) -> i32 {
         self.departure_stop_id
     }
@@ -399,10 +370,6 @@ impl RouteSectionResult {
         self.arrival_stop_lv95_coordinates
     }
 
-    // pub fn arrival_stop_wgs84_coordinates(&self) -> Option<Coordinates> {
-    //     self.arrival_stop_wgs84_coordinates
-    // }
-
     pub fn arrival_at(&self) -> Option<NaiveDateTime> {
         self.arrival_at
     }
@@ -411,7 +378,6 @@ impl RouteSectionResult {
         self.duration
     }
 
-    // Functions
     pub fn journey<'a>(&'a self, data_storage: &'a DataStorage) -> Option<&'a Journey> {
         self.journey_id.map(|id| {
             data_storage

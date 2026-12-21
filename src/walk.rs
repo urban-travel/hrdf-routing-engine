@@ -12,6 +12,8 @@ use crate::isochrone::{
 };
 
 #[cfg(feature = "walk-network")]
+use network::BEYOND_NETWORK_DETOUR;
+#[cfg(feature = "walk-network")]
 pub use network::{DEFAULT_MAX_OFFROAD_DISTANCE_M, NetworkWalk};
 
 /// Default walk in minutes within which every stop is used as a starting point.
@@ -122,14 +124,41 @@ impl WalkModel {
                 beyond_network: None,
             },
             #[cfg(feature = "walk-network")]
-            WalkModel::Network(network) => AreaPoints {
-                points: network.area_points(reached.clone(), time_limit),
-                search_radius,
-                beyond_network: Some(BeyondNetwork {
-                    reached,
-                    network: network.network(),
-                }),
-            },
+            WalkModel::Network(walk) => {
+                let network = walk.network();
+                let coverage = network.coverage();
+                // Beyond the network, the walk goes on in a straight line from where it leaves the
+                // network's area, never from deep inside it: from the points reached along the
+                // network at its edge, and from the reached points outside it. Walks from the
+                // points outside it that are not on the network also go on into it, as they
+                // cannot go along it.
+                let outside: Vec<_> = reached
+                    .iter()
+                    .copied()
+                    .filter(|&(coordinates, _)| !coverage.contains(coordinates))
+                    .collect();
+                let off_network = outside
+                    .iter()
+                    .copied()
+                    .filter(|&(coordinates, _)| !walk.is_on_network(coordinates))
+                    .collect();
+                let points = walk.area_points(reached, time_limit);
+                let leaving = points
+                    .iter()
+                    .copied()
+                    .filter(|&(coordinates, _)| coverage.is_at_edge(coordinates))
+                    .chain(outside)
+                    .collect();
+                AreaPoints {
+                    points,
+                    search_radius,
+                    beyond_network: Some(BeyondNetwork {
+                        leaving,
+                        off_network,
+                        network,
+                    }),
+                }
+            }
         }
     }
 
@@ -182,7 +211,8 @@ pub(crate) struct AreaPoints {
     points: Vec<(Coordinates, Duration)>,
     search_radius: f64,
     /// Along the network: where the network has no data, the area is walked in a straight line
-    /// from the reached points instead.
+    /// from the points where walks leave the network's area. Walks from the points outside it
+    /// that are not on the network also reach into it.
     #[cfg(feature = "walk-network")]
     beyond_network: Option<BeyondNetwork>,
 }
@@ -190,7 +220,11 @@ pub(crate) struct AreaPoints {
 #[cfg(feature = "walk-network")]
 #[derive(Debug)]
 struct BeyondNetwork {
-    reached: Vec<(Coordinates, Duration)>,
+    /// The points from which walks leave the network's area.
+    leaving: Vec<(Coordinates, Duration)>,
+    /// The reached points outside the network's area that are not on the network (included in
+    /// `leaving`).
+    off_network: Vec<(Coordinates, Duration)>,
     network: std::sync::Arc<crate::WalkNetwork>,
 }
 
@@ -206,7 +240,7 @@ impl AreaPoints {
         #[cfg(feature = "walk-network")]
         if let Some(beyond) = &self.beyond_network {
             let ((x0, y0), (x1, y1)) = bounding_box;
-            let ((u0, v0), (u1, v1)) = get_bounding_box(&beyond.reached, time_limit);
+            let ((u0, v0), (u1, v1)) = get_bounding_box(&beyond.leaving, time_limit);
             return ((x0.min(u0), y0.min(v0)), (x1.max(u1), y1.max(v1)));
         }
         bounding_box
@@ -222,23 +256,35 @@ impl AreaPoints {
     ) -> (Vec<(Coordinates, Duration)>, usize, usize, f64) {
         #[cfg(feature = "walk-network")]
         if let Some(beyond) = &self.beyond_network {
+            let beyond_radius = time_to_distance(time_limit, WALKING_SPEED_IN_KILOMETERS_PER_HOUR)
+                / BEYOND_NETWORK_DETOUR;
             let sources = [
                 GridPoints {
                     points: &self.points,
                     search_radius: self.search_radius,
+                    detour: 1.0,
                 },
                 GridPoints {
-                    points: &beyond.reached,
-                    search_radius: time_to_distance(
-                        time_limit,
-                        WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
-                    ),
+                    points: &beyond.leaving,
+                    search_radius: beyond_radius,
+                    detour: BEYOND_NETWORK_DETOUR,
+                },
+                GridPoints {
+                    points: &beyond.off_network,
+                    search_radius: beyond_radius,
+                    detour: BEYOND_NETWORK_DETOUR,
                 },
             ];
             let coverage = beyond.network.coverage();
             return create_mixed_grid(
                 &sources,
-                |cell| usize::from(!coverage.contains(cell)),
+                |cell| {
+                    if coverage.contains(cell) {
+                        &[0, 2]
+                    } else {
+                        &[1]
+                    }
+                },
                 bounding_box,
                 time_limit,
                 dx,
@@ -273,6 +319,10 @@ mod network {
 
     /// Default distance in meters a cell of the contour grid may be from the walking network.
     pub const DEFAULT_MAX_OFFROAD_DISTANCE_M: f64 = 100.0;
+
+    /// Where the network has no data, walks are this many times as long as the straight line:
+    /// the median detour along the Swiss network for walks of 1 to 2.5 km (measured in 2026-12).
+    pub const BEYOND_NETWORK_DETOUR: f64 = 1.35;
 
     /// Points farther than this (in meters) from the walking network are not snapped to it.
     const MAX_SNAP_DISTANCE_M: f64 = 300.0;
@@ -320,6 +370,11 @@ mod network {
 
         fn snap(&self, coordinates: Coordinates) -> Option<(u32, f64)> {
             self.network.nearest_node(coordinates, MAX_SNAP_DISTANCE_M)
+        }
+
+        /// Whether walks from the point go along the network (it is close enough to snap to it).
+        pub(super) fn is_on_network(&self, coordinates: Coordinates) -> bool {
+            self.snap(coordinates).is_some()
         }
 
         /// Replaces the straight-line walks to the candidate stops by walks along the network.
@@ -402,6 +457,152 @@ mod network {
     }
 }
 
+/// Comparison of the isochrone areas walked along the network and in a straight line, for tests.
+/// A walk along the network is never shorter than the straight line, so from the same or earlier
+/// reached points, the area along the network lies inside the area in a straight line.
+#[cfg(all(test, feature = "walk-network"))]
+pub(crate) mod network_vs_straight_line {
+    use chrono::Duration;
+    use geo::{Area, BooleanOps, Contains, MultiPolygon, Point};
+    use hrdf_parser::Coordinates;
+
+    use super::WalkModel;
+    use crate::isochrone::{
+        circles, contour_line,
+        utils::{lv95_to_wgs84, multi_polygon_to_lv95},
+    };
+
+    const GRID_SIDE_M: f64 = 100.0;
+
+    /// Walk times are truncated to whole seconds, twice along the network (to the node, then to
+    /// the cell) and once in a straight line.
+    const ROUNDING: Duration = Duration::seconds(2);
+
+    const NUM_CIRCLE_POINTS: usize = 64;
+
+    /// Along a side of a 64-gon, a circle is cut by at most 1 - cos(pi / 64) = 0.12% of its
+    /// radius. Cells reached this long before the limit (less the rounding) are inside the
+    /// circles by more than that for walks up to 7.4 km (110 min).
+    const CIRCLE_MARGIN: Duration = Duration::seconds(10);
+
+    /// The contour grids of the areas walked along the network and in a straight line, on the
+    /// same cells, with the points the straight-line area is walked from.
+    pub struct GridsOnSameCells {
+        network: Vec<(Coordinates, Duration)>,
+        straight_line: Vec<(Coordinates, Duration)>,
+        straight_line_reached: Vec<(Coordinates, Duration)>,
+        num_points_x: usize,
+        num_points_y: usize,
+        min_point: (f64, f64),
+        time_limit: Duration,
+    }
+
+    impl GridsOnSameCells {
+        /// `network_reached` and `straight_line_reached`: the points (LV95) reached in each walk
+        /// model (the origin and the stops), with their durations.
+        pub fn new(
+            walk: &WalkModel,
+            network_reached: Vec<(Coordinates, Duration)>,
+            straight_line_reached: Vec<(Coordinates, Duration)>,
+            time_limit: Duration,
+        ) -> Self {
+            assert!(walk.is_network());
+            let network = walk.area_points(network_reached, time_limit);
+            let straight_line =
+                WalkModel::StraightLine.area_points(straight_line_reached.clone(), time_limit);
+            let ((a0, b0), (a1, b1)) = network.bounding_box(time_limit);
+            let ((c0, d0), (c1, d1)) = straight_line.bounding_box(time_limit);
+            let bounding_box =
+                walk.align_bounding_box(((a0.min(c0), b0.min(d0)), (a1.max(c1), b1.max(d1))));
+            let (network, num_points_x, num_points_y, _) =
+                network.grid(bounding_box, time_limit, GRID_SIDE_M, 0);
+            let (straight_line, ..) = straight_line.grid(bounding_box, time_limit, GRID_SIDE_M, 0);
+            assert_eq!(network.len(), straight_line.len());
+            Self {
+                network,
+                straight_line,
+                straight_line_reached,
+                num_points_x,
+                num_points_y,
+                min_point: bounding_box.0,
+                time_limit,
+            }
+        }
+
+        fn band(&self, grid: &[(Coordinates, Duration)], band: Duration) -> MultiPolygon {
+            contour_line::get_polygons(
+                grid,
+                self.num_points_x,
+                self.num_points_y,
+                self.min_point,
+                band,
+                GRID_SIDE_M,
+            )
+        }
+
+        /// Number of cells reached within `band` along the network and in a straight line.
+        pub fn num_reached(&self, band: Duration) -> (usize, usize) {
+            let count =
+                |grid: &[(Coordinates, Duration)]| grid.iter().filter(|(_, d)| *d <= band).count();
+            (count(&self.network), count(&self.straight_line))
+        }
+
+        /// Areas in m² of `band` along the network and in a straight line.
+        pub fn band_areas(&self, band: Duration) -> (f64, f64) {
+            let area = |grid| multi_polygon_to_lv95(&self.band(grid, band)).unsigned_area();
+            (area(&self.network), area(&self.straight_line))
+        }
+
+        /// Cells reached along the network before they are in a straight line (beyond the
+        /// rounding), with both durations. Cells not reached within the limit are in no band,
+        /// and their times are not comparable: beyond its search radius, a grid gives twice the
+        /// limit.
+        pub fn cells_reached_earlier_along_network(
+            &self,
+        ) -> Vec<(Coordinates, Duration, Duration)> {
+            self.network
+                .iter()
+                .zip(&self.straight_line)
+                .filter(|&(&(_, network), &(_, straight_line))| {
+                    network <= self.time_limit && network < straight_line - ROUNDING
+                })
+                .map(|(&(cell, network), &(_, straight_line))| (cell, network, straight_line))
+                .collect()
+        }
+
+        /// Area in m² of `band` along the network outside the same band in a straight line.
+        pub fn network_band_area_outside_straight_line(&self, band: Duration) -> f64 {
+            let network = self.band(&self.network, band);
+            let straight_line = self.band(&self.straight_line, band + ROUNDING);
+            multi_polygon_to_lv95(&network.difference(&straight_line)).unsigned_area()
+        }
+
+        /// Cells reached along the network well within `band` (see [`CIRCLE_MARGIN`]) that lie
+        /// outside the straight-line circles of `band`, drawn with 64 points.
+        pub fn network_cells_outside_circles(
+            &self,
+            band: Duration,
+        ) -> Vec<(Coordinates, Duration)> {
+            let circles = circles::get_polygons(
+                &self.straight_line_reached,
+                band,
+                Duration::zero(),
+                NUM_CIRCLE_POINTS,
+                0,
+            );
+            self.network
+                .iter()
+                .copied()
+                .filter(|&(_, duration)| duration <= band - CIRCLE_MARGIN)
+                .filter(|&(cell, _)| {
+                    let (x, y) = lv95_to_wgs84(cell.easting().unwrap(), cell.northing().unwrap());
+                    !circles.contains(&Point::new(x, y))
+                })
+                .collect()
+        }
+    }
+}
+
 #[cfg(all(test, feature = "walk-network"))]
 mod tests {
     use std::sync::Arc;
@@ -409,42 +610,53 @@ mod tests {
     use chrono::Duration;
     use geo::{MultiPolygon, Polygon};
     use hrdf_parser::{CoordinateSystem, Coordinates};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
+    use rustc_hash::FxHashMap;
 
-    use super::*;
-    use crate::walk_network::{CoverageArea, path_network};
+    use super::{network_vs_straight_line::GridsOnSameCells, *};
+    use crate::isochrone::utils::distance_between_2_points;
+    use crate::walk_network::{CoverageArea, path_network, ways_network};
 
     fn at(x: f64, y: f64) -> Coordinates {
         Coordinates::new(CoordinateSystem::LV95, 2_600_000.0 + x, 1_200_000.0 + y)
     }
 
-    #[test]
-    fn the_area_follows_the_network_where_it_has_data_and_straight_lines_beyond() {
-        // A path going east from the stop, with data only in [-50, 2050] x [-1050, 1050], which
-        // holds the four 1 km cells east of the stop entirely.
-        let path: Vec<_> = (0..=20).map(|i| at(100.0 * i as f64, 0.0)).collect();
+    /// Walking along a path, with data in a rectangle (see [`walk_with_data_in`]).
+    fn path_walk(path: &[Coordinates], data: (f64, f64, f64, f64)) -> WalkModel {
+        walk_with_data_in(path_network(path), data)
+    }
+
+    /// Walking along `network`, with data in the rectangle `[x0, x1] x [y0, y1]` (relative to
+    /// [`at`]).
+    fn walk_with_data_in(
+        network: crate::WalkNetwork,
+        (x0, y0, x1, y1): (f64, f64, f64, f64),
+    ) -> WalkModel {
+        let (x0, y0) = (2_600_000.0 + x0, 1_200_000.0 + y0);
+        let (x1, y1) = (2_600_000.0 + x1, 1_200_000.0 + y1);
         let data: MultiPolygon = vec![Polygon::new(
-            vec![
-                (2_599_950.0, 1_198_950.0),
-                (2_602_050.0, 1_198_950.0),
-                (2_602_050.0, 1_201_050.0),
-                (2_599_950.0, 1_201_050.0),
-                (2_599_950.0, 1_198_950.0),
-            ]
-            .into(),
+            vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)].into(),
             vec![],
         )]
         .into();
-        let network = path_network(&path).with_coverage(CoverageArea::from_polygon(&data));
-        let walk = WalkModel::Network(NetworkWalk::new(
+        let network = network.with_coverage(CoverageArea::from_polygon(&data));
+        WalkModel::Network(NetworkWalk::new(
             Arc::new(network),
             DEFAULT_MAX_OFFROAD_DISTANCE_M,
-        ));
+        ))
+    }
 
-        let time_limit = Duration::minutes(30);
-        let area = walk.area_points(vec![(at(0.0, 0.0), Duration::zero())], time_limit);
+    /// The time in minutes at which each point is reached, from the contour grid of the area
+    /// walked from `reached`.
+    fn grid_minutes(
+        walk: &WalkModel,
+        reached: Vec<(Coordinates, Duration)>,
+        time_limit: Duration,
+    ) -> impl Fn(Coordinates) -> f64 {
+        let area = walk.area_points(reached, time_limit);
         let bounding_box = area.bounding_box(time_limit);
         let (grid, _, _, _) = area.grid(bounding_box, time_limit, 100.0, 1);
-        let time_at = |point: Coordinates| {
+        move |point| {
             grid.iter()
                 .min_by(|(a, _), (b, _)| {
                     crate::isochrone::utils::distance_between_2_points(*a, point).total_cmp(
@@ -453,13 +665,179 @@ mod tests {
                 })
                 .map(|(_, duration)| duration.num_seconds() as f64 / 60.0)
                 .unwrap()
-        };
+        }
+    }
 
-        // Where the network has data: along the path, and nowhere 500 m away from it.
+    /// Minutes to walk `meters` where the network has no data.
+    fn minutes_beyond(meters: f64) -> f64 {
+        meters * BEYOND_NETWORK_DETOUR / 4000.0 * 60.0
+    }
+
+    #[test]
+    fn the_area_follows_the_network_where_it_has_data_and_straight_lines_beyond() {
+        // A path going east from the stop, with data only in the 2 x 2 km east of it.
+        let path: Vec<_> = (0..=20).map(|i| at(100.0 * i as f64, 0.0)).collect();
+        let walk = path_walk(&path, (0.0, -1000.0, 2000.0, 1000.0));
+        let time_at = grid_minutes(
+            &walk,
+            vec![(at(0.0, 0.0), Duration::zero())],
+            Duration::minutes(30),
+        );
+
+        // Where the network has data: along the path, and not within the limit 500 m away from it.
         assert!((time_at(at(1000.0, 0.0)) - 15.0).abs() < 0.5);
-        assert_eq!(time_at(at(1000.0, 500.0)), 60.0);
-        // Beyond it: in a straight line from the stop, 1 km west and 1.58 km north-west.
-        assert!((time_at(at(-1000.0, 0.0)) - 15.0).abs() < 0.5);
-        assert!((time_at(at(-500.0, 1500.0)) - 1581.0 / 4000.0 * 60.0).abs() < 0.5);
+        assert!(time_at(at(1000.0, 500.0)) > 30.0);
+        // Beyond it: from the stop, 1 km west and 1.12 km north-west, with the detour.
+        assert!((time_at(at(-1000.0, 0.0)) - minutes_beyond(1000.0)).abs() < 0.5);
+        assert!((time_at(at(-500.0, 1000.0)) - minutes_beyond(1118.0)).abs() < 0.5);
+    }
+
+    #[test]
+    fn beyond_the_network_the_walk_goes_on_from_where_it_leaves_the_network() {
+        // Data in [0, 5000] x [-2000, 2000]. The stop is in the middle of it, on a path going
+        // east and leaving it at 5000 m.
+        let path: Vec<_> = (25..=55).map(|i| at(100.0 * i as f64, 0.0)).collect();
+        let walk = path_walk(&path, (0.0, -2000.0, 5000.0, 2000.0));
+        let time_at = grid_minutes(
+            &walk,
+            vec![(at(2500.0, 0.0), Duration::zero())],
+            Duration::minutes(120),
+        );
+
+        // 2.5 km north of the stop, beyond the data: not from the stop, but 2.4 km along the
+        // path to the last cell of the data (36 min), then 3.47 km on.
+        assert!((time_at(at(2500.0, 2500.0)) - (36.0 + minutes_beyond(3466.0))).abs() < 1.0);
+        // East, past the end of the data: 3 km along the path (45 min), then 500 m on.
+        assert!((time_at(at(6000.0, 0.0)) - (45.0 + minutes_beyond(500.0))).abs() < 1.0);
+        // 100 m inside the data, 1.9 km from the path: the walks beyond it do not go there.
+        assert!(time_at(at(2500.0, 1900.0)) > 120.0);
+    }
+
+    #[test]
+    fn walks_from_beyond_the_network_go_on_where_it_has_data() {
+        // Data in [0, 2000] x [-1000, 1000], with a path along its southern edge. The stop is
+        // 500 m west of the data, far from the path.
+        let path: Vec<_> = (0..=20).map(|i| at(100.0 * i as f64, -900.0)).collect();
+        let walk = path_walk(&path, (0.0, -1000.0, 2000.0, 1000.0));
+        let time_at = grid_minutes(
+            &walk,
+            vec![(at(-500.0, 500.0), Duration::zero())],
+            Duration::minutes(60),
+        );
+
+        // The walk from the stop reaches as far into the data as beyond it, so the area around
+        // the stop is a whole disk, not cut where the data begins.
+        assert!((time_at(at(-1500.0, 500.0)) - minutes_beyond(1000.0)).abs() < 0.5);
+        assert!((time_at(at(500.0, 500.0)) - minutes_beyond(1000.0)).abs() < 0.5);
+        assert!((time_at(at(1500.0, 500.0)) - minutes_beyond(2000.0)).abs() < 0.5);
+    }
+
+    /// Streets every 300 m over `[-3000, 3000]²` (relative to [`at`]), with data in the western
+    /// half only. A lake of 900 m radius around (900, 900) has no nodes, so walks go around it,
+    /// and the street at y = -1500 is steps, walked at half speed.
+    fn street_grid_walk() -> WalkModel {
+        let lake = at(900.0, 900.0);
+        let id = |i: i64, j: i64| (i + 10) * 21 + (j + 10);
+        let coordinates: FxHashMap<i64, Coordinates> = (-10..=10)
+            .flat_map(|i| (-10..=10).map(move |j| (i, j)))
+            .map(|(i, j)| (id(i, j), at(300.0 * i as f64, 300.0 * j as f64)))
+            .filter(|&(_, c)| distance_between_2_points(c, lake) > 900.0)
+            .collect();
+        let ways: Vec<_> = (-10..=10)
+            .flat_map(|k| {
+                let speed_factor = if k == -5 { 0.5 } else { 1.0 };
+                [
+                    ((-10..=10).map(|i| id(i, k)).collect(), speed_factor),
+                    ((-10..=10).map(|j| id(k, j)).collect(), 1.0),
+                ]
+            })
+            .collect();
+        walk_with_data_in(
+            ways_network(&coordinates, &ways),
+            (-3000.0, -3000.0, 0.0, 3000.0),
+        )
+    }
+
+    /// Reached points in `[-4000, 4000]²` (relative to [`at`]) reached within 40 min: on the
+    /// streets, in the lake (not on the network) and beyond the streets.
+    fn random_reached_points(seed: u64) -> Vec<(Coordinates, Duration)> {
+        let mut rng = StdRng::seed_from_u64(seed);
+        (0..25)
+            .map(|_| {
+                let x = rng.random_range(-4000.0..4000.0);
+                let y = rng.random_range(-4000.0..4000.0);
+                (at(x, y), Duration::seconds(rng.random_range(0..40 * 60)))
+            })
+            .collect()
+    }
+
+    const SEEDS: std::ops::Range<u64> = 0..5;
+    const TIME_LIMIT_MINUTES: i64 = 45;
+
+    fn bands() -> impl Iterator<Item = Duration> {
+        (1..=TIME_LIMIT_MINUTES / 15).map(|i| Duration::minutes(15 * i))
+    }
+
+    /// The grids of the area walked from the same points along the street grid and in a
+    /// straight line.
+    fn street_grids(seed: u64) -> GridsOnSameCells {
+        let reached = random_reached_points(seed);
+        GridsOnSameCells::new(
+            &street_grid_walk(),
+            reached.clone(),
+            reached,
+            Duration::minutes(TIME_LIMIT_MINUTES),
+        )
+    }
+
+    #[test]
+    fn network_grid_cells_are_never_reached_before_straight_line_ones() {
+        for seed in SEEDS {
+            let grids = street_grids(seed);
+            let earlier = grids.cells_reached_earlier_along_network();
+            assert!(
+                earlier.is_empty(),
+                "seed {seed}: {} cells reached earlier along the network (cell, network, straight line): {:?}",
+                earlier.len(),
+                &earlier[..earlier.len().min(5)]
+            );
+            let (network, straight_line) = grids.num_reached(Duration::minutes(TIME_LIMIT_MINUTES));
+            assert!(
+                0 < network && network < straight_line,
+                "seed {seed}: {network} cells reached along the network, {straight_line} in a straight line"
+            );
+        }
+    }
+
+    #[test]
+    fn network_bands_lie_inside_straight_line_bands() {
+        for seed in SEEDS {
+            let grids = street_grids(seed);
+            for band in bands() {
+                let outside = grids.network_band_area_outside_straight_line(band);
+                assert!(
+                    outside < 1.0,
+                    "seed {seed}, band {} min: {outside:.0} m² along the network outside the straight line",
+                    band.num_minutes()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn network_cells_lie_inside_straight_line_circles() {
+        for seed in SEEDS {
+            let grids = street_grids(seed);
+            for band in bands() {
+                let outside = grids.network_cells_outside_circles(band);
+                assert!(
+                    outside.is_empty(),
+                    "seed {seed}, band {} min: {} cells reached along the network outside the circles: {:?}",
+                    band.num_minutes(),
+                    outside.len(),
+                    &outside[..outside.len().min(5)]
+                );
+            }
+        }
     }
 }

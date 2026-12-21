@@ -20,7 +20,6 @@ impl Route {
         let journey = data_storage
             .journeys()
             .find(journey_id)
-            // .expect(format!("Jounrey {journey_id} not found").as_str());
             .unwrap_or_else(|| panic!("Journey {:?} not found.", journey_id));
 
         if journey
@@ -40,11 +39,8 @@ impl Route {
             is_departure_date,
         )
         .and_then(|(new_section, new_visited_stops)| {
-            // When extending on the same journey, check intermediate stops for cycles
-            // to prevent a journey from looping back on itself.
-            // When transferring to a new journey, skip the cycle check — different journeys
-            // legitimately share stops, and the earliest-arrival pruning already
-            // prevents redundant exploration at exchange points.
+            // Only a journey going on can loop back on itself. Different journeys legitimately
+            // share stops, and earliest-arrival pruning already avoids redundant transfers.
             if is_same_journey
                 && self.has_visited_any_stops(&new_visited_stops)
                 && new_section.arrival_stop_id()
@@ -130,11 +126,8 @@ impl Route {
             is_arrival_date,
         )
         .and_then(|(new_section, new_visited_stops)| {
-            // When extending on the same journey, check intermediate stops for cycles
-            // to prevent a journey from looping back on itself.
-            // When transferring to a new journey, skip the cycle check — different journeys
-            // legitimately share stops, and the connection-time pruning already
-            // prevents redundant exploration at exchange points.
+            // Only a journey going on can loop back on itself. Different journeys legitimately
+            // share stops, and connection-time pruning already avoids redundant transfers.
             if is_same_journey
                 && self.has_visited_any_stops(&new_visited_stops)
                 && new_section.arrival_stop_id()
@@ -161,31 +154,22 @@ impl Route {
     }
 
     pub fn to_route_result_reverse(&self, data_storage: &DataStorage) -> RouteResult {
-        // In reverse mode, sections are stored [Dest->stop1, stop1->stop2, ..., stopN->Origin]
-        // We need to reverse this to [Origin->stopN, ..., stop2->stop1, stop1->Dest]
-        // AND flip the sections themselves (dep<->arr).
+        // In reverse, sections are stored [Dest->stop1, ..., stopN->Origin]: reverse their order
+        // and flip each section (dep <-> arr).
 
         let sections: Vec<_> = self
             .sections()
             .iter()
             .rev()
             .map(|section| {
-                // section is B -> A (reverse step)
-                // We want A -> B (physical step)
+                // The section is stored B -> A, travelled A -> B.
                 let physical_dep_stop = section.arrival_stop_id();
                 let physical_arr_stop = section.departure_stop_id();
 
-                // Let's implement manual conversion for reverse sections to avoid hacky swapping.
-                // Or better, let's create a physical section.
-                // If section is walking: duration is set.
-                // If section is journey: use journey to get times.
-
                 if section.is_walking_trip() {
-                    // Walking: direction is reversible.
+                    // section.arrival_at() is the time at A, where the walk starts.
                     let arrival_at_dest = section.arrival_at()
                         + chrono::Duration::minutes(section.duration().unwrap_or(0) as i64);
-                    // Wait, section.arrival_at is time at A (start of walk).
-                    // So time at B (end of walk) is A + duration.
 
                     let dep_stop_obj = data_storage.stops().find(physical_dep_stop);
                     let arr_stop_obj = data_storage.stops().find(physical_arr_stop);
@@ -212,12 +196,9 @@ impl Route {
                         Transport::Walk,
                     )
                 } else {
-                    // Journey
                     let journey = section.journey(data_storage).unwrap();
                     let dep_time = section.arrival_at(); // Time at A (physical dep)
 
-                    // We need arrival time at B.
-                    // We can ask the journey.
                     let arr_time = journey
                         .arrival_at_of_with_origin(
                             physical_arr_stop,
@@ -226,7 +207,7 @@ impl Route {
                             physical_dep_stop,
                         )
                         .or_else(|_| {
-                            // Fallback: try next day if close to midnight?
+                            // Retry with the next day, for journeys past midnight.
                             journey.arrival_at_of_with_origin(
                                 physical_arr_stop,
                                 dep_time.date().succ_opt().unwrap_or(dep_time.date()),

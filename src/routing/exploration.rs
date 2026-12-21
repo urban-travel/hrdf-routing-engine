@@ -47,11 +47,8 @@ where
             can_explore_connections(data_storage, &route, earliest_arrival_by_stop_id);
 
         if !can_continue {
-            // In some cases there are stops appearing multiple times in a Journey
-            // for example see: *Z 011709 000801   in FPLAHN
-            // Extending such a route can reproduce an identical Route forever. Detect the
-            // repeat and stop extending *this* route, instead of discarding an unrelated
-            // one from the queue.
+            // A journey can visit the same stop several times (e.g. *Z 011709 000801 in FPLAHN),
+            // so extending a route can give it back identical forever: stop extending it.
             if visited_routes.contains(&route) {
                 log::info!("Routes stayed the same: {}", routes.len());
                 visited_routes.remove(&route);
@@ -96,7 +93,7 @@ fn explore_last_route_section_more_if_possible(
         return;
     };
 
-    // The next section (tronçon dans ce cas) is visited if possible.
+    // The next section is visited if possible.
     let new_route = route.extend(data_storage, journey_id, route.arrival_at().date(), false);
 
     if let Some(rou) = new_route {
@@ -132,11 +129,8 @@ fn can_explore_connections(
 
     if let Some(&earliest_arrival) = earliest_arrival_by_stop_id.get(&stop_id) {
         if arrival_at <= earliest_arrival {
-            // The route arrived at least as early as the best route recorded for the stop.
-            // Using <= (not <) matters: two different paths can legitimately arrive at the
-            // exact same stop at the exact same time, and discarding one of them purely
-            // because it was processed second would silently drop a potentially better
-            // continuation.
+            // `<=`, not `<`: another path arriving at the same time may continue better, and must
+            // not be dropped for being processed second.
             earliest_arrival_by_stop_id.insert(stop_id, arrival_at);
             true
         } else {

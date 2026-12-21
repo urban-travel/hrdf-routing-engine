@@ -22,8 +22,9 @@ pub fn create_grid(
         &[GridPoints {
             points: data,
             search_radius,
+            detour: 1.0,
         }],
-        |_| 0,
+        |_| &[0],
         bounding_box,
         time_limit,
         dx,
@@ -31,18 +32,21 @@ pub fn create_grid(
     )
 }
 
-/// Points from which the time of a grid cell is computed: the earliest arrival, walking in a
-/// straight line from any of the points within `search_radius` of the cell.
+/// Points from which the time of a grid cell is computed: the earliest arrival, walking from any
+/// of the points within `search_radius` of the cell. The walk is `detour` times as long as the
+/// straight line.
 #[derive(Debug, Clone, Copy)]
 pub struct GridPoints<'a> {
     pub points: &'a [(Coordinates, Duration)],
     pub search_radius: f64,
+    pub detour: f64,
 }
 
-/// Like [`create_grid`], but the time of each cell comes from the points `sources[source_of(cell)]`.
+/// Like [`create_grid`], but the time of each cell is the earliest from the points of the
+/// sources whose indices `sources_of(cell)` gives.
 pub fn create_mixed_grid(
     sources: &[GridPoints],
-    source_of: impl Fn(Coordinates) -> usize + Sync,
+    sources_of: impl Fn(Coordinates) -> &'static [usize] + Sync,
     bounding_box: ((f64, f64), (f64, f64)),
     time_limit: Duration,
     dx: f64,
@@ -88,31 +92,32 @@ pub fn create_mixed_grid(
                 let x = bounding_box.0.0 + dx * x as f64;
 
                 let coord = Coordinates::new(CoordinateSystem::LV95, x, y);
-                let source = source_of(coord);
+                let position = [
+                    coord.easting().expect("Wrong coordinate system"),
+                    coord.northing().expect("Wrong coordinate system"),
+                ];
 
-                let points = trees[source].within_radius(
-                    &[
-                        coord.easting().expect("Wrong coordinate system"),
-                        coord.northing().expect("Wrong coordinate system"),
-                    ],
-                    sources[source].search_radius,
-                );
-
-                if points.is_empty() {
-                    result.push((coord, time_limit * 2));
-                    continue;
-                }
-
-                let duration = points
+                let duration = sources_of(coord)
                     .iter()
-                    .map(|point| {
-                        let distance = distance_between_2_points(coord, point.coord());
+                    .flat_map(|&source| {
+                        let detour = sources[source].detour;
+                        trees[source]
+                            .within_radius(&position, sources[source].search_radius)
+                            .into_iter()
+                            .map(move |point| {
+                                let distance = distance_between_2_points(coord, point.coord());
 
-                        point.duration()
-                            + distance_to_time(distance, WALKING_SPEED_IN_KILOMETERS_PER_HOUR)
+                                point.duration()
+                                    + distance_to_time(
+                                        distance * detour,
+                                        WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
+                                    )
+                            })
                     })
-                    .min()
-                    .unwrap();
+                    // Unreached cells, and cells reached only far past the limit (e.g. by long
+                    // straight-line walks), all take twice the limit, so one of them cannot
+                    // outweigh the others when grids are averaged.
+                    .fold(time_limit * 2, Duration::min);
 
                 result.push((coord, duration));
             }
@@ -148,10 +153,12 @@ pub fn get_polygons(
         .into_iter()
         .map(|c| {
             let (mut poly, _) = c.into_inner();
+            // The contour crate places value i at pixel center i + 0.5, while the grid computed
+            // value i at min_point + dx * i: subtract the half pixel to put contours back on it.
             poly.map_coords_in_place(|c| {
                 geo::Coord::from(lv95_to_wgs84(
-                    min_point.0 + dx * c.x,
-                    min_point.1 + dx * c.y,
+                    min_point.0 + dx * (c.x - 0.5),
+                    min_point.1 + dx * (c.y - 0.5),
                 ))
             });
             poly

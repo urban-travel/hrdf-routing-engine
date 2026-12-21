@@ -315,10 +315,9 @@ mod tests {
 
     #[test]
     fn test_haversine_distance_bern_zurich() {
-        // Bern to Zürich: approximately 94.5 km
+        // Bern to Zürich: approximately 95.5 km
         let distance = haversine_distance(46.9479, 7.4474, 47.3769, 8.5417);
 
-        // Convert to meters
         assert!(
             (distance - 95.5).abs() < 0.1,
             "Distance should be ~95.5 km, got {} km",

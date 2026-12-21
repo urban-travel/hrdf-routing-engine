@@ -93,12 +93,7 @@ impl PartialEq for RouteHeapItemReverse {
 
 impl Ord for RouteHeapItemReverse {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse ordering compared to RouteHeapItem:
-        // We want the LATEST time (larger NaiveDateTime) to be popped FIRST.
-        // BinaryHeap is a Max-Heap (pops largest element).
-        // Standard NaiveDateTime comparison: t1 > t2 means t1 is "larger" (later).
-        // So simply comparing self.arrival_at with other.arrival_at gives us a Max-Heap behavior on time.
-        // Later times will be popped first.
+        // Unlike RouteHeapItem, the latest route is popped first (BinaryHeap is a max-heap).
         match self.arrival_at.cmp(&other.arrival_at) {
             Ordering::Equal => other.seq.cmp(&self.seq), // Keep FIFO for same time
             ordering => ordering,
@@ -170,7 +165,6 @@ pub fn get_stop_connections(
     data_storage
         .stop_connections_by_stop_id()
         .get(&stop_id)
-        // .map(|ids| data_storage.stop_connections().resolve_ids(ids))?
         .map(|ids| {
             data_storage
                 .stop_connections()
