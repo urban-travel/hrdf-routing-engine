@@ -1,8 +1,33 @@
 use hrdf_parser::{CoordinateSystem, Coordinates};
-use osmpbf::{Element, ElementReader};
+use osmpbf::{BlobDecode, BlobReader, Element, ElementReader};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{RResult, isochrone::utils::wgs84_to_lv95};
+
+/// What the header of an OSM PBF file says about the extract it comes from (Geofabrik's say it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractHeader {
+    /// Where the updates of the extract are, which names it.
+    pub updates_url: String,
+    /// When the data was taken, in seconds since 1970.
+    pub timestamp: Option<i64>,
+}
+
+/// The extract header of an OSM PBF file, if its header (its first block) has one.
+pub fn extract_header(path: &str) -> RResult<Option<ExtractHeader>> {
+    let Some(blob) = BlobReader::from_path(path)?.next() else {
+        return Ok(None);
+    };
+    let BlobDecode::OsmHeader(header) = blob?.decode()? else {
+        return Ok(None);
+    };
+    Ok(header
+        .osmosis_replication_base_url()
+        .map(|updates_url| ExtractHeader {
+            updates_url: updates_url.to_string(),
+            timestamp: header.osmosis_replication_timestamp(),
+        }))
+}
 
 /// Walking on steps is slower than on flat ground.
 const STEPS_SPEED_FACTOR: f64 = 0.5;

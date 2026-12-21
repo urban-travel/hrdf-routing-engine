@@ -16,16 +16,19 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    RResult, isochrone::constants::WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
+    RResult, error::RError, isochrone::constants::WALKING_SPEED_IN_KILOMETERS_PER_HOUR,
     isochrone::utils::wgs84_to_lv95, utils::is_url,
 };
 
 pub use coverage::CoverageArea;
 use coverage::walk_radius_m;
-use coverage::{GEOFABRIK_INDEX_URL, geofabrik_extract_boundary, is_geofabrik_url};
+use coverage::{
+    GEOFABRIK_INDEX_URL, geofabrik_extract_boundary, geofabrik_extract_boundary_of_updates,
+    is_geofabrik_url,
+};
 use graph::MIN_COMPONENT_NODES;
 pub use graph::WalkGraph;
-use osm::OsmData;
+use osm::{ExtractHeader, OsmData};
 use rides::RideGraph;
 
 /// Stops at most this far from the Swiss network count as Swiss when finding the shortest rides
@@ -81,7 +84,8 @@ pub struct WalkNetwork {
 }
 
 impl WalkNetwork {
-    pub fn from_graph(graph: WalkGraph) -> Self {
+    /// The network of `graph`, which has all foot ways within `coverage`.
+    pub fn from_graph(graph: WalkGraph, coverage: CoverageArea) -> Self {
         let points = graph
             .all_coordinates()
             .iter()
@@ -91,7 +95,6 @@ impl WalkNetwork {
                 node: node as u32,
             })
             .collect();
-        let coverage = CoverageArea::of_points(graph.all_coordinates().iter().copied());
         Self {
             graph,
             index: KdTree::build_by_ordered_float(points),
@@ -99,7 +102,7 @@ impl WalkNetwork {
         }
     }
 
-    /// Where the network has all foot ways. By default, the 1 km blocks holding its nodes.
+    /// Where the network has all foot ways.
     pub fn coverage(&self) -> &CoverageArea {
         &self.coverage
     }
@@ -108,12 +111,7 @@ impl WalkNetwork {
         Self { coverage, ..self }
     }
 
-    /// Builds the network from an OSM PBF file.
-    pub fn from_pbf(path: &str) -> RResult<Self> {
-        Ok(Self::from_osm(OsmData::read(path)?))
-    }
-
-    fn from_osm(data: OsmData) -> Self {
+    fn from_osm(data: OsmData, coverage: CoverageArea) -> Self {
         log::info!("Building walking graph...");
         let graph = WalkGraph::build(&data.ways, &data.node_coordinates, MIN_COMPONENT_NODES);
         drop(data);
@@ -122,18 +120,21 @@ impl WalkNetwork {
             graph.num_nodes(),
             graph.num_edges()
         );
-        Self::from_graph(graph)
+        Self::from_graph(graph, coverage)
     }
 
-    /// Loads the network from the cache, or builds it from an OSM PBF file (path or URL, which is
-    /// downloaded first) and caches it.
+    /// Loads the network from the cache, or builds it from a Geofabrik extract and caches it. The
+    /// extract is a download URL (downloaded first), or a file downloaded from there, which its
+    /// header names. Only Geofabrik extracts are read: their boundary, in Geofabrik's index, is
+    /// where the network has all foot ways.
     pub async fn try_new(
         pbf_url_or_path: &str,
         force_rebuild_cache: bool,
         cache_prefix: Option<String>,
     ) -> RResult<Self> {
+        let header = geofabrik_file_header(pbf_url_or_path)?;
         let cache_dir = PathBuf::from(cache_prefix.unwrap_or("./".to_string()));
-        let source_hash = hex::encode(Sha256::digest(pbf_url_or_path.as_bytes()));
+        let source_hash = hex::encode(Sha256::digest(source_key(pbf_url_or_path, header.as_ref())));
         let cache_path = cache_dir.join(format!(
             "walk_network_v{CACHE_FORMAT_VERSION}_{source_hash}.cache"
         ));
@@ -142,15 +143,14 @@ impl WalkNetwork {
             return Ok(network);
         }
 
-        let pbf_path = local_pbf(&cache_dir, pbf_url_or_path).await?;
-        let mut network = Self::from_pbf(&pbf_path)?;
-        // A Geofabrik extract has all foot ways within its boundary.
-        if is_geofabrik_url(pbf_url_or_path) {
-            let index = geofabrik_index(&cache_dir, force_rebuild_cache).await?;
-            if let Some(boundary) = geofabrik_extract_boundary(&index, pbf_url_or_path)? {
-                network = network.with_coverage(CoverageArea::from_polygon(&boundary));
-            }
+        let index = geofabrik_index(&cache_dir, force_rebuild_cache).await?;
+        let boundary = match &header {
+            None => geofabrik_extract_boundary(&index, pbf_url_or_path)?,
+            Some(header) => geofabrik_extract_boundary_of_updates(&index, &header.updates_url)?,
         }
+        .ok_or_else(|| RError::NotGeofabrikExtract(pbf_url_or_path.to_string()))?;
+        let data = OsmData::read(&local_pbf(&cache_dir, pbf_url_or_path).await?)?;
+        let network = Self::from_osm(data, CoverageArea::from_polygon(&boundary));
         network.save(&cache_path)?;
         Ok(network)
     }
@@ -175,7 +175,10 @@ impl WalkNetwork {
         let elapsed = switzerland.times_to_reach_stops(data_storage);
 
         let mut hasher = Sha256::new();
-        hasher.update(pbf_url_or_path.as_bytes());
+        hasher.update(source_key(
+            pbf_url_or_path,
+            geofabrik_file_header(pbf_url_or_path)?.as_ref(),
+        ));
         let mut keys: Vec<(i64, i64, i64)> = elapsed
             .iter()
             .map(|(_, p, t)| {
@@ -321,7 +324,7 @@ impl WalkNetwork {
         network_coverage.extend(&area);
         drop(area);
 
-        let network = Self::from_osm(data).with_coverage(network_coverage);
+        let network = Self::from_osm(data, network_coverage);
         network.save(cache_path)?;
         Ok(network)
     }
@@ -388,7 +391,8 @@ pub(crate) fn path_network(points: &[Coordinates]) -> WalkNetwork {
 
 /// A network made of ways (node ids, speed factor) through the given nodes (LV95), for tests.
 /// As in an OSM extract, ways sharing a node are connected there, and nodes missing from
-/// `coordinates` split the ways.
+/// `coordinates` split the ways. It has no area with all foot ways: the tests that need one give
+/// it with [`WalkNetwork::with_coverage`].
 #[cfg(test)]
 pub(crate) fn ways_network(
     coordinates: &rustc_hash::FxHashMap<i64, Coordinates>,
@@ -401,7 +405,10 @@ pub(crate) fn ways_network(
             speed_factor: *speed_factor,
         })
         .collect();
-    WalkNetwork::from_graph(WalkGraph::build(&ways, coordinates, 1))
+    WalkNetwork::from_graph(
+        WalkGraph::build(&ways, coordinates, 1),
+        CoverageArea::default(),
+    )
 }
 
 /// Geofabrik's index of its extracts (downloaded once to the cache directory).
@@ -424,6 +431,33 @@ async fn local_pbf(cache_dir: &Path, pbf_url_or_path: &str) -> RResult<String> {
         download(pbf_url_or_path, &pbf_path).await?;
     }
     Ok(pbf_path.to_string_lossy().to_string())
+}
+
+/// Checks that a source is a Geofabrik extract: a download URL of one, or a file whose header
+/// names one. Returns the header of a file (`None` for a URL).
+fn geofabrik_file_header(pbf_url_or_path: &str) -> RResult<Option<ExtractHeader>> {
+    let not_geofabrik = || RError::NotGeofabrikExtract(pbf_url_or_path.to_string());
+    if is_url(pbf_url_or_path) {
+        return if is_geofabrik_url(pbf_url_or_path) {
+            Ok(None)
+        } else {
+            Err(not_geofabrik())
+        };
+    }
+    osm::extract_header(pbf_url_or_path)?
+        .filter(|header| is_geofabrik_url(&header.updates_url))
+        .map(Some)
+        .ok_or_else(not_geofabrik)
+}
+
+/// What names a source in the cache keys: its URL, or for a file its path and the time of its
+/// data, so that a newer download under the same path is read again.
+fn source_key(pbf_url_or_path: &str, header: Option<&ExtractHeader>) -> Vec<u8> {
+    let mut key = pbf_url_or_path.as_bytes().to_vec();
+    if let Some(timestamp) = header.and_then(|header| header.timestamp) {
+        key.extend(timestamp.to_le_bytes());
+    }
+    key
 }
 
 /// Streams a (large) file to disk.
@@ -453,7 +487,10 @@ mod tests {
             nodes: vec![1, 2],
             speed_factor: 1.0,
         }];
-        WalkNetwork::from_graph(WalkGraph::build(&ways, &coordinates, 1))
+        WalkNetwork::from_graph(
+            WalkGraph::build(&ways, &coordinates, 1),
+            CoverageArea::default(),
+        )
     }
 
     #[test]
@@ -466,6 +503,91 @@ mod tests {
         );
         assert!((distance - 34.0f64.sqrt()).abs() < 1e-9);
         assert!(network.nearest_node(lv95(20.0, 300.0), 100.0).is_none());
+    }
+
+    #[tokio::test]
+    async fn only_geofabrik_urls_are_downloaded() {
+        let source = "https://example.com/switzerland-latest.osm.pbf";
+        let result = WalkNetwork::try_new(source, false, None).await;
+        assert!(matches!(result, Err(RError::NotGeofabrikExtract(_))));
+    }
+
+    /// An OSM PBF file made of a header block only, with these replication tags.
+    fn header_only_pbf(updates_url: Option<&str>, timestamp: i64) -> Vec<u8> {
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            while value >= 0x80 {
+                out.push(value as u8 | 0x80);
+                value >>= 7;
+            }
+            out.push(value as u8);
+        }
+        fn bytes_field(field: u64, bytes: &[u8], out: &mut Vec<u8>) {
+            varint(field << 3 | 2, out);
+            varint(bytes.len() as u64, out);
+            out.extend(bytes);
+        }
+        fn varint_field(field: u64, value: u64, out: &mut Vec<u8>) {
+            varint(field << 3, out);
+            varint(value, out);
+        }
+        let mut header = Vec::new();
+        bytes_field(4, b"OsmSchema-V0.6", &mut header);
+        varint_field(32, timestamp as u64, &mut header);
+        if let Some(url) = updates_url {
+            bytes_field(34, url.as_bytes(), &mut header);
+        }
+        let mut blob = Vec::new();
+        bytes_field(1, &header, &mut blob);
+        varint_field(2, header.len() as u64, &mut blob);
+        let mut blob_header = Vec::new();
+        bytes_field(1, b"OSMHeader", &mut blob_header);
+        varint_field(3, blob.len() as u64, &mut blob_header);
+        let mut file = (blob_header.len() as u32).to_be_bytes().to_vec();
+        file.extend(blob_header);
+        file.extend(blob);
+        file
+    }
+
+    #[test]
+    fn local_files_are_read_when_their_header_names_a_geofabrik_extract() {
+        let dir = std::env::temp_dir().join(format!("walk_network_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, updates_url: Option<&str>, timestamp: i64| {
+            let path = dir.join(name).to_string_lossy().to_string();
+            std::fs::write(&path, header_only_pbf(updates_url, timestamp)).unwrap();
+            path
+        };
+        let swiss = "https://download.geofabrik.de/europe/switzerland/updates";
+
+        let renamed = file("renamed.osm.pbf", Some(swiss), 1_766_000_000);
+        let header = geofabrik_file_header(&renamed).unwrap().unwrap();
+        assert_eq!(header.updates_url, swiss);
+        // A newer download under the same path has another cache key.
+        let newer = geofabrik_file_header(&file("newer.osm.pbf", Some(swiss), 1_766_086_400))
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            source_key(&renamed, Some(&header)),
+            source_key(&renamed, Some(&newer))
+        );
+
+        for path in [
+            file("no_header.osm.pbf", None, 1_766_000_000),
+            file(
+                "elsewhere.osm.pbf",
+                Some("https://example.com/switzerland/updates"),
+                1_766_000_000,
+            ),
+        ] {
+            assert!(
+                matches!(
+                    geofabrik_file_header(&path),
+                    Err(RError::NotGeofabrikExtract(_))
+                ),
+                "{path}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

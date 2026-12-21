@@ -34,6 +34,11 @@ pub enum RError {
     #[cfg(feature = "walk-network")]
     #[error("OSM PBF error: {0}")]
     OsmPbf(#[from] osmpbf::Error),
+    #[cfg(feature = "walk-network")]
+    #[error(
+        "Not a Geofabrik extract: {0} (give the URL of one from https://download.geofabrik.de, or a file downloaded from there)"
+    )]
+    NotGeofabrikExtract(String),
     #[cfg(feature = "hectare")]
     #[error("Failed decompress data: {0}")]
     Decompress(#[from] ZipError),

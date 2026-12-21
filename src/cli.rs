@@ -423,8 +423,8 @@ pub struct Cli {
 #[derive(Args, Debug, Clone)]
 pub struct WalkNetworkArgs {
     /// Walk along the OpenStreetMap network before the first and after the last vehicle, instead
-    /// of in a straight line. Takes an OSM PBF file (`--walk-network=<path or URL>`), the extract
-    /// of Switzerland by default
+    /// of in a straight line. Takes a Geofabrik extract, by URL or as a file downloaded from there
+    /// (`--walk-network=<URL or path>`), Switzerland by default
     #[cfg(feature = "walk-network")]
     #[arg(long, value_name = "PBF", num_args = 0..=1, require_equals = true, default_missing_value = crate::SWITZERLAND_PBF_URL)]
     pub walk_network: Option<String>,

@@ -276,14 +276,13 @@ impl AreaPoints {
                 },
             ];
             let coverage = beyond.network.coverage();
-            let zero = Duration::zero();
             return create_mixed_grid(
                 &sources,
                 |cell| {
                     if coverage.contains(cell) {
-                        vec![(0, zero), (2, zero)]
+                        &[0, 2]
                     } else {
-                        vec![(1, zero)]
+                        &[1]
                     }
                 },
                 bounding_box,

@@ -24,7 +24,7 @@ pub fn create_grid(
             search_radius,
             detour: 1.0,
         }],
-        |_| vec![(0, Duration::zero())],
+        |_| &[0],
         bounding_box,
         time_limit,
         dx,
@@ -43,10 +43,10 @@ pub struct GridPoints<'a> {
 }
 
 /// Like [`create_grid`], but the time of each cell is the earliest from the points of the
-/// sources `sources_of(cell)`, each given with an extra time added to its walks.
+/// sources whose indices `sources_of(cell)` gives.
 pub fn create_mixed_grid(
     sources: &[GridPoints],
-    sources_of: impl Fn(Coordinates) -> Vec<(usize, Duration)> + Sync,
+    sources_of: impl Fn(Coordinates) -> &'static [usize] + Sync,
     bounding_box: ((f64, f64), (f64, f64)),
     time_limit: Duration,
     dx: f64,
@@ -98,8 +98,8 @@ pub fn create_mixed_grid(
                 ];
 
                 let duration = sources_of(coord)
-                    .into_iter()
-                    .flat_map(|(source, extra)| {
+                    .iter()
+                    .flat_map(|&source| {
                         let detour = sources[source].detour;
                         trees[source]
                             .within_radius(&position, sources[source].search_radius)
@@ -108,7 +108,6 @@ pub fn create_mixed_grid(
                                 let distance = distance_between_2_points(coord, point.coord());
 
                                 point.duration()
-                                    + extra
                                     + distance_to_time(
                                         distance * detour,
                                         WALKING_SPEED_IN_KILOMETERS_PER_HOUR,

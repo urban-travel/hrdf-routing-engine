@@ -131,20 +131,6 @@ impl CoverageArea {
         area
     }
 
-    /// The blocks (1 km) containing any of the points. Without a boundary, cells near the
-    /// network's nodes count as having data even where they hold no node themselves.
-    pub fn of_points(points: impl IntoIterator<Item = Coordinates>) -> Self {
-        let blocks = points
-            .into_iter()
-            .map(|point| {
-                let (block, _) =
-                    block_and_bit(cell_of(point.easting().unwrap(), point.northing().unwrap()));
-                (block, FULL_BLOCK)
-            })
-            .collect();
-        Self { blocks }
-    }
-
     pub fn extend(&mut self, other: &CoverageArea) {
         for (&block, &bits) in &other.blocks {
             *self.blocks.entry(block).or_default() |= bits;
@@ -278,11 +264,31 @@ pub fn geofabrik_extract_boundary(
     let Some(name) = geofabrik_file_name(pbf_url) else {
         return Ok(None);
     };
+    extract_boundary_where(index_json, |urls| {
+        geofabrik_file_name(&urls.pbf) == Some(name)
+    })
+}
+
+/// The (LV95) boundary of the Geofabrik extract whose updates are at `updates_url`, as the
+/// header of its files says, if it is one.
+pub fn geofabrik_extract_boundary_of_updates(
+    index_json: &str,
+    updates_url: &str,
+) -> RResult<Option<MultiPolygon>> {
+    extract_boundary_where(index_json, |urls| {
+        urls.updates.as_deref() == Some(updates_url)
+    })
+}
+
+fn extract_boundary_where(
+    index_json: &str,
+    matches: impl Fn(&GeofabrikUrls) -> bool,
+) -> RResult<Option<MultiPolygon>> {
     let index: GeofabrikIndex = serde_json::from_str(index_json)?;
     Ok(index
         .features
         .iter()
-        .find(|f| geofabrik_file_name(&f.properties.urls.pbf) == Some(name))
+        .find(|f| matches(&f.properties.urls))
         .map(|f| f.geometry.to_lv95()))
 }
 
@@ -318,6 +324,7 @@ struct GeofabrikProperties {
 #[derive(Debug, Deserialize)]
 struct GeofabrikUrls {
     pbf: String,
+    updates: Option<String>,
 }
 
 /// A GeoJSON MultiPolygon in (longitude, latitude).
@@ -434,16 +441,17 @@ mod tests {
     }
 
     #[test]
-    fn points_cover_their_blocks() {
-        let mut points = CoverageArea::of_points([at(500.0, 500.0), at(-500.0, -500.0)]);
-        assert_eq!(points.area_km2(), 2.0);
-        assert!(points.contains(at(-900.0, -100.0)));
-        assert!(!points.contains(at(-500.0, 500.0)));
-        let mut cells = CoverageArea::default();
-        cells.insert_row(5, 10, 14);
-        points.extend(&cells);
-        assert!((points.area_km2() - 2.05).abs() < 1e-9);
-        assert!(points.contains(at(1450.0, 550.0)));
+    fn areas_are_merged_cell_by_cell() {
+        let mut area = CoverageArea::default();
+        area.insert_row(0, 0, 9);
+        let mut other = CoverageArea::default();
+        other.insert_row(0, 5, 14);
+        other.insert_row(-1, 0, 0);
+        area.extend(&other);
+        assert!((area.area_km2() - 0.16).abs() < 1e-9);
+        assert!(area.contains(at(1450.0, 50.0)));
+        assert!(area.contains(at(50.0, -50.0)));
+        assert!(!area.contains(at(150.0, -50.0)));
     }
 
     #[test]
@@ -468,6 +476,14 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn extracts_are_found_by_the_updates_their_files_name() {
+        let index = r#"{"features":[{"properties":{"id":"switzerland","parent":"europe","urls":{"pbf":"https://download.geofabrik.de/europe/switzerland/switzerland-latest.osm.pbf","updates":"https://download.geofabrik.de/europe/switzerland/updates"}},"geometry":{"type":"MultiPolygon","coordinates":[[[[7.0,46.0],[8.0,46.0],[8.0,47.0],[7.0,46.0]]]]}}]}"#;
+        let of = |url| geofabrik_extract_boundary_of_updates(index, url).unwrap();
+        assert!(of("https://download.geofabrik.de/europe/switzerland/updates").is_some());
+        assert!(of("https://download.geofabrik.de/europe/austria/updates").is_none());
     }
 
     #[test]
